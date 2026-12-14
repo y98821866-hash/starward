@@ -1,0 +1,305 @@
+:root {
+  --bg-base: #0B1220;
+  --panel: rgba(20, 29, 46, 0.92);
+  --panel-solid: #141D2E;
+  --panel-secondary: #1A2538;
+  --panel-input: #0F1828;
+  --part-cell: #121C2C;
+  --border: #2A3A55;
+  --accent-blue: #3DA5FF;
+  --accent-blue-hover: #62B8FF;
+  --accent-blue-active: #2C86D6;
+  --accent-amber: #FFB547;
+  --success: #4CD884;
+  --success-hover: #6BE89B;
+  --warning: #FFC24D;
+  --danger: #FF5A5F;
+  --text-primary: #E8EEF7;
+  --text-secondary: #9AA8BD;
+  --text-disabled: #5A6578;
+  --milestone-gold: #E8C66A;
+  --science-blue: #57B8FF;
+  --rep-purple: #C79BFF;
+
+  --font-sans: "PingFang SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-label: "Barlow Semi Condensed", "PingFang SC", "Noto Sans SC", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-serif-zh: "Noto Serif SC", "Songti SC", serif;
+  --font-serif-en: "Cormorant Garamond", Georgia, serif;
+
+  --ease-out-std: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-in-std: cubic-bezier(0.4, 0, 1, 1);
+  --ease-inout-std: cubic-bezier(0.65, 0, 0.35, 1);
+
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--bg-base);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  overscroll-behavior: none;
+}
+
+input,
+textarea {
+  user-select: text;
+  -webkit-user-select: text;
+  caret-color: var(--accent-blue);
+  font-family: inherit;
+}
+
+input::selection,
+textarea::selection {
+  background: rgba(61, 165, 255, 0.32);
+  color: #FFFFFF;
+}
+
+.sw-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 主题化滚动条 (craft-floor: Browser surfaces) */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(15, 24, 40, 0.6);
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2A3A55;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #3D547A;
+}
+
+/* 按钮与通用控件交互反馈（01 文档 5 节 & 05 文档 4 节 & 09 文档 2.1 节） */
+.sw-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  min-width: 44px;
+  padding: 0 20px;
+  border-radius: 8px;
+  font-family: var(--font-sans);
+  font-size: 15px;
+  font-weight: 500;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition:
+    transform 120ms var(--ease-out-std),
+    filter 120ms var(--ease-out-std),
+    background-color 120ms var(--ease-out-std),
+    border-color 120ms var(--ease-out-std);
+  outline: none;
+  touch-action: manipulation;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .sw-btn:not(:disabled):hover {
+    filter: brightness(1.08);
+  }
+}
+
+.sw-btn:not(:disabled):active {
+  filter: brightness(0.92);
+  transform: scale(0.965);
+}
+
+.sw-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.sw-btn:focus-visible {
+  outline: 2px solid var(--accent-blue-hover);
+  outline-offset: 2px;
+}
+
+.sw-btn-primary {
+  background: var(--accent-blue);
+  color: #06101E;
+  font-weight: 700;
+}
+
+.sw-btn-secondary {
+  background: rgba(61, 165, 255, 0.06);
+  border-color: var(--accent-blue);
+  color: var(--accent-blue);
+}
+
+.sw-btn-ghost {
+  min-height: 44px;
+  background: transparent;
+  color: var(--text-primary);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .sw-btn-ghost:not(:disabled):hover {
+    background: rgba(255, 255, 255, 0.06);
+  }
+}
+
+.sw-btn-danger {
+  background: var(--danger);
+  color: #FFFFFF;
+  font-weight: 700;
+}
+
+.sw-btn-launch {
+  min-height: 52px;
+  background: var(--success);
+  color: #06101E;
+  font-weight: 700;
+  font-size: 16px;
+}
+
+.sw-btn-icon {
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  background: var(--panel-secondary);
+  border-color: var(--border);
+  color: var(--text-primary);
+}
+
+.sw-btn-icon.active {
+  background: rgba(61, 165, 255, 0.2);
+  border-color: var(--accent-blue);
+  color: var(--accent-blue);
+}
+
+.sw-glass-panel {
+  background: var(--panel);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+/* 关键帧动画 */
+@keyframes swLogoSpin {
+  0% {
+    transform: rotate(-360deg);
+    opacity: 0.3;
+  }
+  100% {
+    transform: rotate(0deg);
+    opacity: 1;
+  }
+}
+
+.sw-logo-spin {
+  animation: swLogoSpin 1.2s var(--ease-out-std) forwards;
+}
+
+@keyframes swPulseRed {
+  0%, 100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.sw-flash-low {
+  animation: swPulseRed 1s ease-in-out infinite;
+}
+
+@keyframes swMasterBorderPulse {
+  0%, 100% {
+    opacity: 0.08;
+  }
+  50% {
+    opacity: 0.4;
+  }
+}
+
+.sw-master-warning-frame {
+  position: fixed;
+  inset: 0;
+  border: 4px solid var(--danger);
+  pointer-events: none;
+  z-index: 85;
+  animation: swMasterBorderPulse 1s ease-in-out infinite;
+}
+
+@keyframes swIpadRotate {
+  0%, 20% {
+    transform: rotate(0deg);
+  }
+  65%, 100% {
+    transform: rotate(90deg);
+  }
+}
+
+.sw-ipad-rotate-anim {
+  animation: swIpadRotate 2.4s var(--ease-inout-std) infinite;
+}
+
+@keyframes swStampBounce {
+  0% {
+    opacity: 0;
+    transform: rotate(-12deg) scale(1.45);
+  }
+  65% {
+    opacity: 1;
+    transform: rotate(-12deg) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: rotate(-12deg) scale(1);
+  }
+}
+
+.sw-discovery-stamp {
+  animation: swStampBounce 0.48s cubic-bezier(0.22, 1.25, 0.36, 1) forwards;
+}
+
+@keyframes swDialogIn {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.sw-dialog-anim {
+  animation: swDialogIn 200ms var(--ease-out-std) forwards;
+}
