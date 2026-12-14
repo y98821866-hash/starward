@@ -210,9 +210,9 @@ export function SegmentedSelect<T extends string>({
     <div
       style={{
         display: 'inline-flex',
-        minHeight: 42,
+        minHeight: 44,
         border: `1px solid ${UI_COLORS.border}`,
-        borderRadius: 8,
+        borderRadius: 9,
         overflow: 'hidden',
         backgroundColor: UI_COLORS.panelInput,
       }}
@@ -229,9 +229,9 @@ export function SegmentedSelect<T extends string>({
               onChange(opt.value);
             }}
             style={{
-              minHeight: 40,
+              minHeight: 44,
               minWidth: 44,
-              padding: '0 12px',
+              padding: '0 13px',
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',

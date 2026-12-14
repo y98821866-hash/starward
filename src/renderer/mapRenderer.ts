@@ -16,6 +16,7 @@ import {
   sampleOrbitPoints,
   stateToOrbit,
 } from '../engine/orbit';
+import { getEasterEggPositionInBodyFrame, sampleTerrainElevationM } from '../data/celestials';
 import { formatDistance } from '../utils/format';
 import { renderStarfield } from './fxRenderer';
 import { hexToRgba } from './shading';
@@ -431,19 +432,37 @@ export function renderOrbitalMap(
 
   if (opts.trackingStationLevel >= 3) {
     for (const egg of opts.easterEggs) {
-      if (!egg.orbitRadiusM) continue;
+      const eggBody = bodyMap[egg.bodyId];
       const bp = worldPosMap[egg.bodyId];
-      if (!bp) continue;
-      const ang = ((egg.orbitAngleDeg ?? 0) * Math.PI) / 180 + utSec * 1e-7;
-      const [ex, ey] = toScreen(
-        bp.x + egg.orbitRadiusM * Math.cos(ang),
-        bp.y + egg.orbitRadiusM * Math.sin(ang)
-      );
+      if (!eggBody || !bp) continue;
+
+      const pos = getEasterEggPositionInBodyFrame(egg, eggBody, sampleTerrainElevationM, utSec);
+      // 地表彩蛋仅在放大查看该星球时显示问号标记，避免全局太阳系视图重叠；轨道彩蛋在轨道可辨时始终显示
+      if (!pos.isOrbital && eggBody.radiusM * camera.pxPerMeter < 55) continue;
+      if (pos.isOrbital && (egg.orbitRadiusM ?? 0) * camera.pxPerMeter < 6) continue;
+
+      const [ex, ey] = toScreen(bp.x + pos.x, bp.y + pos.y);
+      if (ex < -80 || ex > canvasW + 80 || ey < -40 || ey > canvasH + 40) continue;
+
       drawDiamond(ctx, ex, ey, 5, UI_COLORS.milestoneGold);
+      ctx.save();
       ctx.fillStyle = UI_COLORS.milestoneGold;
       ctx.font = '500 11px "Noto Sans SC", sans-serif';
+      ctx.textAlign = 'left';
       const discovered = Boolean(opts.discoveredIds[`egg:${egg.id}`]);
-      ctx.fillText(discovered ? egg.nameZh : '未知深空信标 ?', ex + 9, ey + 4);
+      const label = discovered
+        ? opts.lang === 'zh'
+          ? egg.nameZh
+          : egg.nameEn
+        : pos.isOrbital
+          ? opts.lang === 'zh'
+            ? '未知深空信标 ?'
+            : 'Deep-Space Anomaly ?'
+          : opts.lang === 'zh'
+            ? '地表异常信号 ?'
+            : 'Surface Anomaly ?';
+      ctx.fillText(label, ex + 9, ey + 4);
+      ctx.restore();
     }
   }
 

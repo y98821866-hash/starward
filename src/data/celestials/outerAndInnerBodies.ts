@@ -1625,20 +1625,6 @@ export const SATURN_BODY: CelestialBody = {
   ],
   landmarks: [
     {
-      id: 'lm_saturn_cassini_ring_plane',
-      bodyId: 'saturn',
-      nameZh: '穿越土星环 · 卡西尼环缝',
-      nameEn: 'Crossing Saturn Rings · Cassini Division',
-      category: 'ice',
-      startDeg: 350.0,
-      endDeg: 360.0,
-      taglineZh: '亿万水冰晶粒交响 · 穿越 A/B/C 光环与卡西尼环缝',
-      taglineEn: 'Billions of Water-Ice Ringlets & Cassini Division',
-      loreZh: '由微米级冰霜至房屋大小纯水冰块组成的壮丽光环系统，米玛斯轨道共振在最明亮的 B 环与外侧 A 环之间清扫出 4,800 km 宽的卡西尼环缝。',
-      loreEn: 'A breathtaking disk of pure water-ice particles sculpted by Mimas orbital resonance into the A, B, and C rings and the Cassini Division.',
-      customTriggerAltitudeM: 8_000_000,
-    },
-    {
       id: 'lm_saturn_north_hexagon',
       bodyId: 'saturn',
       nameZh: '北极六边形风暴上空',
@@ -3512,3 +3498,37 @@ export const EASTER_EGGS: EasterEgg[] = [
     bonusScience: 55,
   },
 ];
+
+/**
+ * 8 大隐藏彩蛋在所属天体参考系 (Body-Centered Non-Rotating Frame) 中的坐标单一真源：
+ * - 地表彩蛋：精确贴合 sampleElevFn 返回的真实缩放后地形高度；
+ * - 轨道公转彩蛋（如樱桃红敞篷跑车、旅行者金唱片）：按开普勒圆轨道角速度 ω = sqrt(μ / r^3) 动态公转。
+ */
+export function getEasterEggPositionInBodyFrame(
+  egg: EasterEgg,
+  body: CelestialBody,
+  sampleElevFn: (b: CelestialBody, angleRad: number) => number,
+  utSec: number,
+): { x: number; y: number; angleRad: number; isOrbital: boolean } {
+  if (egg.surfaceDeg !== undefined) {
+    const angleRad = (egg.surfaceDeg * Math.PI) / 180;
+    const r = body.radiusM + sampleElevFn(body, angleRad);
+    return {
+      x: r * Math.cos(angleRad),
+      y: r * Math.sin(angleRad),
+      angleRad,
+      isOrbital: false,
+    };
+  }
+  if (egg.orbitRadiusM !== undefined && egg.orbitAngleDeg !== undefined) {
+    const omega = Math.sqrt(body.mu / Math.pow(egg.orbitRadiusM, 3));
+    const angleRad = (egg.orbitAngleDeg * Math.PI) / 180 + omega * utSec;
+    return {
+      x: egg.orbitRadiusM * Math.cos(angleRad),
+      y: egg.orbitRadiusM * Math.sin(angleRad),
+      angleRad,
+      isOrbital: true,
+    };
+  }
+  return { x: 0, y: 0, angleRad: 0, isOrbital: false };
+}

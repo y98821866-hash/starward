@@ -202,7 +202,15 @@ export const VABEditor: React.FC = () => {
     part: PartDefinition;
     variant?: PartVariantConfig;
   } | null>(null);
-  const [stagingCollapsed, setStagingCollapsed] = useState<boolean>(false);
+  const [stagingCollapsed, setStagingCollapsed] = useState<boolean>(
+    () => typeof window !== 'undefined' && window.innerWidth < 1160
+  );
+  const [linkingSourceId, setLinkingSourceId] = useState<string | null>(null);
+  const [activeHandleLabel, setActiveHandleLabel] = useState<{
+    sx: number;
+    sy: number;
+    text: string;
+  } | null>(null);
   const [libraryModalOpen, setLibraryModalOpen] = useState<boolean>(false);
   const [importJsonText, setImportJsonText] = useState<string>('');
 
@@ -277,11 +285,18 @@ export const VABEditor: React.FC = () => {
   const selectedDef = selectedPart ? PART_CATALOG[selectedPart.partId] ?? null : null;
 
   const drawerWidthPx = drawerCollapsed ? 54 : 316;
+  const isSph = bp.facility === 'sph';
 
-  // 世界坐标 <-> 屏幕画布像素坐标转换
+  // 世界坐标 <-> 屏幕画布像素坐标转换（07 §3.1：SPH 机库整体顺时针旋转 90° 横放展示，机头 +Y 朝右！）
   const worldToScreen = (wx: number, wy: number, w: number, h: number, cam = cameraRef.current) => {
-    const centerScreenX = drawerWidthPx + (w - drawerWidthPx - (stagingCollapsed ? 0 : 188)) * 0.5;
+    const centerScreenX = drawerWidthPx + (w - drawerWidthPx - (stagingCollapsed ? 48 : 188)) * 0.5;
     const centerScreenY = h * 0.52;
+    if (bp.facility === 'sph') {
+      return {
+        sx: centerScreenX + (wy - cam.cy) * cam.scale,
+        sy: centerScreenY + (wx - cam.cx) * cam.scale,
+      };
+    }
     return {
       sx: centerScreenX + (wx - cam.cx) * cam.scale,
       sy: centerScreenY - (wy - cam.cy) * cam.scale,
@@ -289,12 +304,25 @@ export const VABEditor: React.FC = () => {
   };
 
   const screenToWorld = (sx: number, sy: number, w: number, h: number, cam = cameraRef.current) => {
-    const centerScreenX = drawerWidthPx + (w - drawerWidthPx - (stagingCollapsed ? 0 : 188)) * 0.5;
+    const centerScreenX = drawerWidthPx + (w - drawerWidthPx - (stagingCollapsed ? 48 : 188)) * 0.5;
     const centerScreenY = h * 0.52;
+    if (bp.facility === 'sph') {
+      return {
+        wx: cam.cx + (sy - centerScreenY) / cam.scale,
+        wy: cam.cy + (sx - centerScreenX) / cam.scale,
+      };
+    }
     return {
       wx: cam.cx + (sx - centerScreenX) / cam.scale,
       wy: cam.cy - (sy - centerScreenY) / cam.scale,
     };
+  };
+
+  const screenDeltaToWorldDelta = (dScreenX: number, dScreenY: number, scale: number, sphMode: boolean) => {
+    if (sphMode) {
+      return { dwx: dScreenY / scale, dwy: dScreenX / scale };
+    }
+    return { dwx: dScreenX / scale, dwy: -dScreenY / scale };
   };
 
   const recenterCameraOnRocket = () => {
@@ -405,7 +433,7 @@ export const VABEditor: React.FC = () => {
       partCatalog: PART_CATALOG,
       draggingPartId: def.id,
       draggingVariant: initVariant,
-      draggingRotation: bp.facility === 'sph' ? -Math.PI / 2 : 0,
+      draggingRotation: 0,
       cursorX: wx,
       cursorY: wy,
       maxSnapDistM: Math.max(0.85, 36 / cameraRef.current.scale),
@@ -415,7 +443,7 @@ export const VABEditor: React.FC = () => {
       mode: 'new',
       partId: def.id,
       variant: initVariant,
-      rotation: snap ? snap.rotation : bp.facility === 'sph' ? -Math.PI / 2 : 0,
+      rotation: snap ? snap.rotation : 0,
       pointerType,
       screenX: clientX,
       screenY: clientY,
@@ -439,8 +467,13 @@ export const VABEditor: React.FC = () => {
         const def = PART_CATALOG[target.partId];
         if (!def) return;
         const scale = cameraRef.current.scale;
-        const dyM = -(e.clientY - hDrag.startScreenY) / scale;
-        const dxM = (e.clientX - hDrag.startScreenX) / scale;
+        const curFacilitySph = useGameStore.getState().editorBlueprint.facility === 'sph';
+        const { dwx: dxM, dwy: dyM } = screenDeltaToWorldDelta(
+          e.clientX - hDrag.startScreenX,
+          e.clientY - hDrag.startScreenY,
+          scale,
+          curFacilitySph
+        );
 
         if ((hDrag.kind === 'topLength' || hDrag.kind === 'bottomLength') && def.adjustableLength) {
           const baseLen = hDrag.initialVariant.length ?? def.defaultVariant.length ?? 2.0;
@@ -485,6 +518,12 @@ export const VABEditor: React.FC = () => {
               !hDrag.pushedUndo
             );
             hDrag.pushedUndo = true;
+            const gNow = def.resolve({ ...target.variant, length: Number(nextLen.toFixed(2)) });
+            setActiveHandleLabel({
+              sx: e.clientX + 18,
+              sy: e.clientY - 18,
+              text: `Ø${gNow.width.toFixed(2)}m × ${nextLen.toFixed(2)}m | ${(gNow.dryMassKg / 1000).toFixed(2)}t dry`,
+            });
           }
         } else if (
           (hDrag.kind === 'topDiameter' || hDrag.kind === 'bottomDiameter') &&
@@ -614,6 +653,7 @@ export const VABEditor: React.FC = () => {
     const onWindowPointerUp = () => {
       if (handleDragRef.current) {
         handleDragRef.current = null;
+        setActiveHandleLabel(null);
         return;
       }
 
@@ -717,6 +757,15 @@ export const VABEditor: React.FC = () => {
           true
         );
         state.setSelectedInstanceId(newId);
+        if (def.capabilities.isStrutOrFuelLine) {
+          setLinkingSourceId(newId);
+          state.pushToast(
+            lang === 'zh'
+              ? '已锚定起点，请点击目标舱段完成管路/撑杆连接'
+              : 'Click target part to complete strut / fuel line',
+            'info'
+          );
+        }
       } else if (cur.mode === 'move' && cur.movingRootInstanceId) {
         const rootId = cur.movingRootInstanceId;
         const rootPart = curBp.parts.find((p) => p.instanceId === rootId);
@@ -913,6 +962,11 @@ export const VABEditor: React.FC = () => {
         const def = PART_CATALOG[p.partId];
         if (!def) continue;
         const geo = def.resolve(p.variant);
+        const hasLowerChild =
+          Boolean(geo.engine) &&
+          bp.parts.some(
+            (ch) => ch.parentInstanceId === p.instanceId && ch.parentNodeId === 'bottom'
+          );
         ctx.save();
         ctx.translate(p.x, -p.y); // Canvas 屏幕 +y 朝下
         ctx.rotate(-p.rotation);
@@ -921,6 +975,7 @@ export const VABEditor: React.FC = () => {
           deployProgress: p.initialDeployed ? 1 : 0,
           fairingAlpha: def.capabilities.isFairing ? 0.42 : 1.0,
           batteryRatio: 1,
+          hasInterstageShroud: hasLowerChild,
           timeSec: nowSec,
         });
 
@@ -931,6 +986,45 @@ export const VABEditor: React.FC = () => {
           ctx.setLineDash([0.18, 0.12]);
           ctx.strokeRect(-geo.width / 2 - 0.06, -geo.height / 2 - 0.06, geo.width + 0.12, geo.height + 0.12);
           ctx.setLineDash([]);
+        }
+        ctx.restore();
+      }
+
+      // 1.5 绘制 DEC-10 外置单向燃料管路与 DEC-11 重型结构撑杆跨舱段连线 (P0-10)
+      for (const p of bp.parts) {
+        if (!p.targetInstanceId) continue;
+        const def = PART_CATALOG[p.partId];
+        const kind = def?.capabilities.isStrutOrFuelLine;
+        if (!kind) continue;
+        const dst = bp.parts.find((x) => x.instanceId === p.targetInstanceId);
+        if (!dst) continue;
+        const x1 = p.x;
+        const y1 = -p.y;
+        const x2 = dst.x;
+        const y2 = -dst.y;
+        ctx.save();
+        ctx.strokeStyle = kind === 'fuelLine' ? '#F2A541' : '#A8B5C8';
+        ctx.lineWidth = Math.max(0.06, 3 / pxPerMeter);
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+
+        // 燃料管中间绘制流向目标的白色三角箭头
+        if (kind === 'fuelLine') {
+          const mx = (x1 + x2) * 0.5;
+          const my = (y1 + y2) * 0.5;
+          const ang = Math.atan2(y2 - y1, x2 - x1);
+          const sz = Math.max(0.11, 5 / pxPerMeter);
+          ctx.translate(mx, my);
+          ctx.rotate(ang);
+          ctx.fillStyle = '#FFF6D8';
+          ctx.beginPath();
+          ctx.moveTo(sz, 0);
+          ctx.lineTo(-sz * 0.7, -sz * 0.65);
+          ctx.lineTo(-sz * 0.7, sz * 0.65);
+          ctx.closePath();
+          ctx.fill();
         }
         ctx.restore();
       }
@@ -1127,36 +1221,51 @@ export const VABEditor: React.FC = () => {
           ctx.strokeStyle = 'rgba(61, 165, 255, 0.32)';
           ctx.setLineDash([6, 6]);
           ctx.beginPath();
-          ctx.moveTo(originScr.sx, 0);
-          ctx.lineTo(originScr.sx, h);
+          if (isSph) {
+            ctx.moveTo(0, originScr.sy);
+            ctx.lineTo(w, originScr.sy);
+          } else {
+            ctx.moveTo(originScr.sx, 0);
+            ctx.lineTo(originScr.sx, h);
+          }
           ctx.stroke();
           ctx.setLineDash([]);
 
-          // 地面基准平台 (y <= 0)
-          ctx.fillStyle = 'rgba(8, 13, 23, 0.55)';
-          ctx.fillRect(0, originScr.sy, w, Math.max(0, h - originScr.sy));
-          ctx.strokeStyle = '#3DA5FF';
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.moveTo(0, originScr.sy);
-          ctx.lineTo(w, originScr.sy);
-          ctx.stroke();
+          if (!isSph) {
+            // 地面基准平台 (y <= 0)
+            ctx.fillStyle = 'rgba(8, 13, 23, 0.55)';
+            ctx.fillRect(0, originScr.sy, w, Math.max(0, h - originScr.sy));
+            ctx.strokeStyle = '#3DA5FF';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(0, originScr.sy);
+            ctx.lineTo(w, originScr.sy);
+            ctx.stroke();
 
-          // 高度标尺文字（每 5m）
-          ctx.fillStyle = 'rgba(154, 170, 196, 0.65)';
-          ctx.font = '11px "JetBrains Mono", monospace';
-          for (let ym = 0; ym <= 160; ym += 5) {
-            const { sy } = worldToScreen(0, ym, w, h, cam);
-            if (sy < 60 || sy > h - 70) continue;
-            ctx.fillText(`${ym}m`, drawerWidthPx + 10, sy - 3);
+            // 高度标尺文字（每 5m）
+            ctx.fillStyle = 'rgba(154, 170, 196, 0.65)';
+            ctx.font = '11px "JetBrains Mono", monospace';
+            for (let ym = 0; ym <= 160; ym += 5) {
+              const { sy } = worldToScreen(0, ym, w, h, cam);
+              if (sy < 60 || sy > h - 70) continue;
+              ctx.fillText(`${ym}m`, drawerWidthPx + 10, sy - 3);
+            }
           }
           ctx.restore();
 
-          // 2. 进入世界米制空间渲染所有零件
-          const centerScr = worldToScreen(cam.cx, cam.cy, w, h, cam);
+          // 2. 进入世界米制空间渲染所有零件（SPH 整体旋转 +90° 使机头朝右）
+          const centerScrX = drawerWidthPx + (w - drawerWidthPx - (stagingCollapsed ? 48 : 188)) * 0.5;
+          const centerScrY = h * 0.52;
           ctx.save();
-          ctx.translate(centerScr.sx - cam.cx * cam.scale, centerScr.sy + cam.cy * cam.scale);
-          ctx.scale(cam.scale, cam.scale);
+          if (isSph) {
+            ctx.translate(centerScrX, centerScrY);
+            ctx.rotate(Math.PI / 2);
+            ctx.translate(-cam.cx * cam.scale, cam.cy * cam.scale);
+            ctx.scale(cam.scale, cam.scale);
+          } else {
+            ctx.translate(centerScrX - cam.cx * cam.scale, centerScrY + cam.cy * cam.scale);
+            ctx.scale(cam.scale, cam.scale);
+          }
           renderSceneParts(ctx, cam.scale, nowSec);
           ctx.restore();
 
@@ -1302,8 +1411,15 @@ export const VABEditor: React.FC = () => {
             ctx.fillRect(magCX - magR, magCY - magR, magR * 2, magR * 2);
 
             ctx.save();
-            ctx.translate(magCX - focusWX * magScale, magCY + focusWY * magScale);
-            ctx.scale(magScale, magScale);
+            if (isSph) {
+              ctx.translate(magCX, magCY);
+              ctx.rotate(Math.PI / 2);
+              ctx.translate(-focusWX * magScale, focusWY * magScale);
+              ctx.scale(magScale, magScale);
+            } else {
+              ctx.translate(magCX - focusWX * magScale, magCY + focusWY * magScale);
+              ctx.scale(magScale, magScale);
+            }
             renderSceneParts(ctx, magScale, nowSec);
             ctx.restore();
 
@@ -1415,6 +1531,32 @@ export const VABEditor: React.FC = () => {
     }
 
     if (hitPart && e.button !== 2) {
+      // 若当前正处于 DEC-10 / DEC-11 二段管路/撑杆终点选择态
+      if (linkingSourceId && hitPart.instanceId !== linkingSourceId) {
+        const src = bp.parts.find((p) => p.instanceId === linkingSourceId);
+        if (src) {
+          const dstPartner = hitPart.symmetryPartnerId;
+          const nextParts = bp.parts.map((p) => {
+            if (p.instanceId === linkingSourceId) {
+              return { ...p, targetInstanceId: hitPart!.instanceId };
+            }
+            if (src.symmetryPartnerId && p.instanceId === src.symmetryPartnerId) {
+              return { ...p, targetInstanceId: dstPartner ?? hitPart!.instanceId };
+            }
+            return p;
+          });
+          audioEngine.playPartSnap();
+          setEditorBlueprint({ ...bp, parts: nextParts }, true);
+          setLinkingSourceId(null);
+          pushToast(
+            lang === 'zh' ? '跨舱段管路/撑杆连接完成！' : 'Strut / Fuel Line Connected!',
+            'success'
+          );
+          return;
+        }
+        setLinkingSourceId(null);
+      }
+
       audioEngine.playUiClick();
       setSelectedId(hitPart.instanceId);
 
@@ -1501,9 +1643,10 @@ export const VABEditor: React.FC = () => {
         panGestureRef.current.pinchDist > 10 ? dist / panGestureRef.current.pinchDist : 1;
       setCamera((prev) => {
         const nextScale = Math.max(8, Math.min(140, prev.scale * ratio));
+        const dWorld = screenDeltaToWorldDelta(dx, dy, nextScale, isSph);
         return {
-          cx: prev.cx - dx / nextScale,
-          cy: prev.cy + dy / nextScale,
+          cx: prev.cx - dWorld.dwx,
+          cy: prev.cy - dWorld.dwy,
           scale: nextScale,
         };
       });
@@ -1516,11 +1659,14 @@ export const VABEditor: React.FC = () => {
       if (Math.hypot(dx, dy) > 4) panGestureRef.current.moved = true;
       panGestureRef.current.lastX = sx;
       panGestureRef.current.lastY = sy;
-      setCamera((prev) => ({
-        ...prev,
-        cx: prev.cx - dx / prev.scale,
-        cy: prev.cy + dy / prev.scale,
-      }));
+      setCamera((prev) => {
+        const dWorld = screenDeltaToWorldDelta(dx, dy, prev.scale, isSph);
+        return {
+          ...prev,
+          cx: prev.cx - dWorld.dwx,
+          cy: prev.cy - dWorld.dwy,
+        };
+      });
     }
   };
 
@@ -1619,14 +1765,14 @@ export const VABEditor: React.FC = () => {
             }
             aria-label="Vessel Name"
             style={{
-              height: 38,
-              width: 176,
+              height: 44,
+              width: 170,
               padding: '0 10px',
               borderRadius: 8,
               border: `1px solid ${UI_COLORS.border}`,
               backgroundColor: UI_COLORS.panelInput,
               color: UI_COLORS.textPrimary,
-              fontSize: 14.5,
+              fontSize: 14,
               fontWeight: 700,
             }}
           />
@@ -1640,7 +1786,7 @@ export const VABEditor: React.FC = () => {
                 false
               );
             }}
-            style={{ minHeight: 38, padding: '0 10px', fontSize: 12.5 }}
+            style={{ minHeight: 44, padding: '0 12px', fontSize: 12.5 }}
             title={lang === 'zh' ? '切换垂直火箭车间 (VAB) / 水平飞机机库 (SPH)' : 'Toggle VAB / SPH'}
           >
             <ActionIcon name="hangar" size={16} />
@@ -1700,7 +1846,9 @@ export const VABEditor: React.FC = () => {
           <div>
             <span style={{ color: UI_COLORS.textSecondary }}>Δv </span>
             <strong className="sw-tabular" style={{ color: UI_COLORS.accentBlue }}>
-              {Math.round(stats.totalDeltaVVacuum).toLocaleString()} m/s
+              {stats.totalDeltaVVacuum < 1 && stats.totalDeltaVSeaLevel > 0
+                ? `${Math.round(stats.totalDeltaVSeaLevel).toLocaleString()} m/s (atm)`
+                : `${Math.round(stats.totalDeltaVVacuum).toLocaleString()} m/s`}
             </strong>
           </div>
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
@@ -1726,7 +1874,7 @@ export const VABEditor: React.FC = () => {
                   save.settings.vabBackgroundMode === 'blueprint' ? 'hangar' : 'blueprint',
               });
             }}
-            style={{ minHeight: 38, padding: '0 10px', fontSize: 12 }}
+            style={{ minHeight: 44, padding: '0 12px', fontSize: 12.5 }}
           >
             {save.settings.vabBackgroundMode === 'blueprint'
               ? lang === 'zh'
@@ -1741,7 +1889,6 @@ export const VABEditor: React.FC = () => {
             className="sw-btn sw-btn-icon"
             onClick={() => setSettingsOpen(true)}
             aria-label="Settings"
-            style={{ width: 38, height: 38, minWidth: 38, minHeight: 38 }}
           >
             <ActionIcon name="settings" size={18} />
           </button>
@@ -1752,7 +1899,7 @@ export const VABEditor: React.FC = () => {
               audioEngine.playUiClick();
               setScreen('spaceCenter');
             }}
-            style={{ minHeight: 38, padding: '0 12px', fontSize: 13 }}
+            style={{ minHeight: 44, padding: '0 14px', fontSize: 13 }}
           >
             {lang === 'zh' ? '星港' : 'Exit'}
           </button>
@@ -1765,8 +1912,8 @@ export const VABEditor: React.FC = () => {
         data-tutorial="part-catalog"
         style={{
           position: 'absolute',
-          top: 'calc(var(--safe-top) + 52px)',
-          bottom: 'calc(var(--safe-bottom) + 64px)',
+          top: 'calc(var(--safe-top) + 59px)',
+          bottom: 'calc(var(--safe-bottom) + 66px)',
           left: 'var(--safe-left)',
           width: drawerWidthPx,
           borderRadius: 0,
@@ -1812,7 +1959,7 @@ export const VABEditor: React.FC = () => {
                 }}
                 style={{
                   width: 44,
-                  minHeight: 42,
+                  minHeight: 44,
                   borderRadius: 9,
                   border: active ? `1px solid ${UI_COLORS.accentBlue}` : '1px solid transparent',
                   backgroundColor: active ? 'rgba(61, 165, 255, 0.22)' : 'transparent',
@@ -1874,29 +2021,29 @@ export const VABEditor: React.FC = () => {
                   placeholder={lang === 'zh' ? '搜索全部 195 零件...' : 'Search 195 parts...'}
                   style={{
                     width: '100%',
-                    height: 34,
-                    padding: '0 10px 0 30px',
+                    height: 44,
+                    padding: '0 10px 0 32px',
                     borderRadius: 8,
                     border: `1px solid ${UI_COLORS.border}`,
                     backgroundColor: UI_COLORS.panelInput,
                     color: UI_COLORS.textPrimary,
-                    fontSize: 12.5,
+                    fontSize: 13,
                   }}
                 />
                 <span
                   style={{
                     position: 'absolute',
-                    left: 8,
-                    top: 8,
+                    left: 9,
+                    top: 13,
                     color: UI_COLORS.textSecondary,
                     pointerEvents: 'none',
                   }}
                 >
-                  <ActionIcon name="search" size={16} />
+                  <ActionIcon name="search" size={17} />
                 </span>
               </div>
 
-              {/* 尺寸档位过滤行 */}
+              {/* 尺寸档位过滤行（满足 >= 44x44 触控热区） */}
               <div style={{ display: 'flex', gap: 4, overflowX: 'auto', paddingBottom: 2 }}>
                 {(['all', 'XS', 'S', 'M', 'L', 'XL', 'XXL'] as const).map((tf) => {
                   const act = tierFilter === tf;
@@ -1906,9 +2053,10 @@ export const VABEditor: React.FC = () => {
                       type="button"
                       onClick={() => setTierFilter(tf)}
                       style={{
-                        padding: '2px 7px',
-                        minHeight: 26,
-                        borderRadius: 6,
+                        padding: '0 8px',
+                        minWidth: 44,
+                        minHeight: 44,
+                        borderRadius: 8,
                         border: `1px solid ${act ? UI_COLORS.accentBlue : UI_COLORS.border}`,
                         backgroundColor: act ? 'rgba(61,165,255,0.22)' : 'transparent',
                         color: act ? '#FFFFFF' : UI_COLORS.textSecondary,
@@ -2019,11 +2167,12 @@ export const VABEditor: React.FC = () => {
                         }}
                         title={lang === 'zh' ? '查看工程规格参数与介绍' : 'Part Specifications'}
                         style={{
-                          width: 28,
-                          height: 28,
-                          borderRadius: 7,
+                          width: 44,
+                          height: 44,
+                          margin: '-8px -8px -8px 0',
+                          borderRadius: 9,
                           border: 'none',
-                          backgroundColor: 'rgba(61, 165, 255, 0.14)',
+                          backgroundColor: 'transparent',
                           color: UI_COLORS.accentBlue,
                           display: 'inline-flex',
                           alignItems: 'center',
@@ -2031,7 +2180,19 @@ export const VABEditor: React.FC = () => {
                           cursor: 'pointer',
                         }}
                       >
-                        <ActionIcon name={unlocked ? 'info' : 'lock'} size={15} />
+                        <span
+                          style={{
+                            width: 30,
+                            height: 30,
+                            borderRadius: 7,
+                            backgroundColor: 'rgba(61, 165, 255, 0.16)',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          <ActionIcon name={unlocked ? 'info' : 'lock'} size={15} />
+                        </span>
                       </button>
                     </div>
 
@@ -2094,16 +2255,70 @@ export const VABEditor: React.FC = () => {
         )}
       </aside>
 
-      {/* 零件详尽工程规格参数与介绍悬浮弹窗 */}
+      {/* 手柄拖拽实时尺寸质量规格浮签 (P2-3) */}
+      {activeHandleLabel && (
+        <div
+          className="sw-glass-panel sw-tabular"
+          style={{
+            position: 'fixed',
+            left: activeHandleLabel.sx,
+            top: activeHandleLabel.sy,
+            padding: '5px 10px',
+            borderRadius: 8,
+            fontSize: 12,
+            fontWeight: 700,
+            color: UI_COLORS.milestoneGold,
+            pointerEvents: 'none',
+            zIndex: 60,
+          }}
+        >
+          {activeHandleLabel.text}
+        </div>
+      )}
+
+      {/* 二段连线提示横幅 (DEC-10 / DEC-11) */}
+      {linkingSourceId && (
+        <div
+          className="sw-glass-panel"
+          style={{
+            position: 'absolute',
+            top: 'calc(var(--safe-top) + 64px)',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            padding: '8px 16px',
+            borderRadius: 999,
+            border: `1.5px solid ${UI_COLORS.milestoneGold}`,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            zIndex: 46,
+          }}
+        >
+          <ActionIcon name="link" size={16} color={UI_COLORS.milestoneGold} />
+          <span style={{ fontSize: 13, fontWeight: 700, color: UI_COLORS.milestoneGold }}>
+            {lang === 'zh'
+              ? '请点击画布上另一个目标舱段以连接管路 / 撑杆'
+              : 'Tap target part on canvas to connect fuel line / strut'}
+          </span>
+          <button
+            type="button"
+            className="sw-btn"
+            style={{ minHeight: 44, padding: '0 12px', fontSize: 12 }}
+            onClick={() => setLinkingSourceId(null)}
+          >
+            {lang === 'zh' ? '取消' : 'Cancel'}
+          </button>
+        </div>
+      )}
+
+      {/* 零件详尽工程规格参数与介绍悬浮弹窗（停靠在画布右上侧，与左下定制面板彻底错开零叠压！） */}
       {inspectedPart && (
         <div
           style={{
             position: 'absolute',
-            top: 'calc(var(--safe-top) + 64px)',
-            left: drawerWidthPx + 14,
-            width: 'min(410px, calc(100vw - 40px))',
-            maxHeight: 'calc(100vh - 150px)',
-            overflowY: 'auto',
+            top: 'calc(var(--safe-top) + 62px)',
+            right: stagingCollapsed ? 70 : 202,
+            width: 'min(390px, calc(100vw - 404px))',
             zIndex: 45,
           }}
         >
@@ -2154,6 +2369,16 @@ export const VABEditor: React.FC = () => {
             </div>
 
             <div style={{ display: 'flex', gap: 6 }}>
+              {selectedDef.capabilities.isStrutOrFuelLine && (
+                <button
+                  type="button"
+                  className="sw-btn sw-btn-icon"
+                  title={lang === 'zh' ? '选择连接终点舱段' : 'Link Target Part'}
+                  onClick={() => setLinkingSourceId(selectedPart.instanceId)}
+                >
+                  <ActionIcon name="link" size={17} color={UI_COLORS.milestoneGold} />
+                </button>
+              )}
               <button
                 type="button"
                 className="sw-btn sw-btn-icon"
@@ -2161,7 +2386,6 @@ export const VABEditor: React.FC = () => {
                 onClick={() =>
                   setInspectedPart({ part: selectedDef, variant: selectedPart.variant })
                 }
-                style={{ width: 38, height: 38, minWidth: 38, minHeight: 38 }}
               >
                 <ActionIcon name="info" size={17} />
               </button>
@@ -2178,7 +2402,6 @@ export const VABEditor: React.FC = () => {
                   );
                   setEditorBlueprint({ ...bp, parts: nextParts }, true);
                 }}
-                style={{ width: 38, height: 38, minWidth: 38, minHeight: 38 }}
               >
                 <ActionIcon name="rotateLeft" size={17} />
               </button>
@@ -2195,7 +2418,6 @@ export const VABEditor: React.FC = () => {
                   );
                   setEditorBlueprint({ ...bp, parts: nextParts }, true);
                 }}
-                style={{ width: 38, height: 38, minWidth: 38, minHeight: 38 }}
               >
                 <ActionIcon name="rotateRight" size={17} />
               </button>
@@ -2204,7 +2426,6 @@ export const VABEditor: React.FC = () => {
                 className="sw-btn sw-btn-danger sw-btn-icon"
                 title={lang === 'zh' ? '移除该零件' : 'Delete Part'}
                 onClick={() => deletePlacedPartSubtree(selectedPart.instanceId)}
-                style={{ width: 38, height: 38, minWidth: 38, minHeight: 38 }}
               >
                 <ActionIcon name="trash" size={17} />
               </button>
@@ -2236,19 +2457,24 @@ export const VABEditor: React.FC = () => {
                         }));
                       }}
                       style={{
-                        minHeight: 34,
-                        minWidth: 46,
-                        padding: '0 8px',
+                        minHeight: 44,
+                        minWidth: 52,
+                        padding: '0 10px',
                         borderRadius: 8,
                         border: `1px solid ${active ? UI_COLORS.accentBlue : UI_COLORS.border}`,
                         backgroundColor: active ? 'rgba(61,165,255,0.24)' : 'rgba(9,15,26,0.7)',
                         color: locked ? UI_COLORS.textDisabled : UI_COLORS.textPrimary,
                         fontSize: 12,
                         fontWeight: 700,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 4,
                         cursor: locked ? 'not-allowed' : 'pointer',
                       }}
                     >
-                      {locked ? `🔒${t}` : `${t} (${SIZE_TIERS[t].diameter}m)`}
+                      {locked && <ActionIcon name="lock" size={13} />}
+                      <span>{locked ? t : `${t} (${SIZE_TIERS[t].diameter}m)`}</span>
                     </button>
                   );
                 })}
@@ -2292,10 +2518,10 @@ export const VABEditor: React.FC = () => {
                             }))
                           }
                           style={{
-                            minWidth: 36,
-                            minHeight: 30,
-                            padding: '0 6px',
-                            borderRadius: 6,
+                            minWidth: 44,
+                            minHeight: 44,
+                            padding: '0 8px',
+                            borderRadius: 7,
                             border: `1px solid ${active ? UI_COLORS.milestoneGold : UI_COLORS.border}`,
                             backgroundColor: active ? 'rgba(232,198,106,0.22)' : 'transparent',
                             color: locked ? UI_COLORS.textDisabled : UI_COLORS.textPrimary,
@@ -2333,10 +2559,10 @@ export const VABEditor: React.FC = () => {
                             }))
                           }
                           style={{
-                            minWidth: 36,
-                            minHeight: 30,
-                            padding: '0 6px',
-                            borderRadius: 6,
+                            minWidth: 44,
+                            minHeight: 44,
+                            padding: '0 8px',
+                            borderRadius: 7,
                             border: `1px solid ${active ? UI_COLORS.milestoneGold : UI_COLORS.border}`,
                             backgroundColor: active ? 'rgba(232,198,106,0.22)' : 'transparent',
                             color: locked ? UI_COLORS.textDisabled : UI_COLORS.textPrimary,
@@ -2404,8 +2630,9 @@ export const VABEditor: React.FC = () => {
                         }))
                       }
                       style={{
-                        minHeight: 32,
-                        padding: '0 9px',
+                        minHeight: 44,
+                        minWidth: 44,
+                        padding: '0 10px',
                         borderRadius: 7,
                         border: `1px solid ${act ? UI_COLORS.accentBlue : UI_COLORS.border}`,
                         backgroundColor: act ? 'rgba(61,165,255,0.22)' : 'transparent',
@@ -2454,8 +2681,9 @@ export const VABEditor: React.FC = () => {
                         }))
                       }
                       style={{
-                        minHeight: 32,
-                        padding: '0 8px',
+                        minHeight: 44,
+                        minWidth: 44,
+                        padding: '0 10px',
                         borderRadius: 7,
                         border: `1px solid ${act ? UI_COLORS.accentBlue : UI_COLORS.border}`,
                         backgroundColor: act ? 'rgba(61,165,255,0.22)' : 'rgba(9,15,26,0.65)',
@@ -2503,9 +2731,9 @@ export const VABEditor: React.FC = () => {
                   fairingHeight: auto.heightM,
                 }));
               }}
-              style={{ minHeight: 38 }}
+              style={{ minHeight: 44 }}
             >
-              {lang === 'zh' ? '✦ 自动贴合包络上方载荷' : '✦ Auto-Fit Payload Envelope'}
+              {lang === 'zh' ? '自动贴合包络上方载荷' : 'Auto-Fit Payload Envelope'}
             </button>
           )}
 
@@ -2557,10 +2785,10 @@ export const VABEditor: React.FC = () => {
         className="sw-glass-panel"
         style={{
           position: 'absolute',
-          top: 'calc(var(--safe-top) + 60px)',
-          bottom: 'calc(var(--safe-bottom) + 72px)',
+          top: 'calc(var(--safe-top) + 62px)',
+          bottom: 'calc(var(--safe-bottom) + 70px)',
           right: 'calc(var(--safe-right) + 8px)',
-          width: stagingCollapsed ? 44 : 182,
+          width: stagingCollapsed ? 56 : 186,
           borderRadius: 12,
           display: 'flex',
           flexDirection: 'column',
@@ -2570,25 +2798,28 @@ export const VABEditor: React.FC = () => {
       >
         <div
           style={{
-            padding: '8px 8px',
+            padding: '4px 4px',
             borderBottom: `1px solid ${UI_COLORS.border}`,
             display: 'flex',
             alignItems: 'center',
-            justifyContent: 'space-between',
+            justifyContent: stagingCollapsed ? 'center' : 'space-between',
           }}
         >
           {!stagingCollapsed && (
-            <span style={{ fontSize: 12.5, fontWeight: 700, color: UI_COLORS.accentBlue }}>
+            <span style={{ fontSize: 12.5, fontWeight: 700, color: UI_COLORS.accentBlue, paddingLeft: 6 }}>
               {lang === 'zh' ? '分级点火序列' : 'Staging'}
             </span>
           )}
           <button
             type="button"
             onClick={() => setStagingCollapsed(!stagingCollapsed)}
+            title={stagingCollapsed ? (lang === 'zh' ? '展开分级序列' : 'Expand Staging') : (lang === 'zh' ? '收起分级序列' : 'Collapse Staging')}
             style={{
-              width: 28,
-              height: 28,
-              borderRadius: 6,
+              width: 46,
+              minWidth: 46,
+              height: 44,
+              minHeight: 44,
+              borderRadius: 8,
               border: 'none',
               background: 'transparent',
               color: UI_COLORS.textSecondary,
@@ -2598,9 +2829,34 @@ export const VABEditor: React.FC = () => {
               justifyContent: 'center',
             }}
           >
-            <ActionIcon name={stagingCollapsed ? 'chevronLeft' : 'chevronRight'} size={16} />
+            <ActionIcon name={stagingCollapsed ? 'chevronLeft' : 'chevronRight'} size={17} />
           </button>
         </div>
+
+        {stagingCollapsed && (
+          <button
+            type="button"
+            onClick={() => setStagingCollapsed(false)}
+            className="sw-tabular"
+            style={{
+              margin: '8px auto',
+              width: 46,
+              minWidth: 46,
+              minHeight: 54,
+              borderRadius: 8,
+              border: `1px solid ${UI_COLORS.border}`,
+              backgroundColor: 'rgba(13, 22, 38, 0.85)',
+              color: UI_COLORS.warning,
+              fontSize: 11.5,
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+          >
+            {stats.stages.length}
+            <br />
+            {lang === 'zh' ? '级' : 'STG'}
+          </button>
+        )}
 
         {!stagingCollapsed && (
           <>
@@ -2648,41 +2904,55 @@ export const VABEditor: React.FC = () => {
                     <span>TWR {st.twrSeaLevel > 0 ? st.twrSeaLevel.toFixed(2) : st.twrVacuum.toFixed(2)}</span>
                     <span>{st.burnTimeSec > 0 ? `${Math.round(st.burnTimeSec)}s` : '-'}</span>
                   </div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 3, marginTop: 2 }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 2 }}>
                     {st.partIds.map((instId) => {
                       const placed = bp.parts.find((p) => p.instanceId === instId);
                       const pDef = placed ? PART_CATALOG[placed.partId] : null;
                       if (!placed || !pDef) return null;
+                      const moveStage = () => {
+                        audioEngine.playUiClick();
+                        const nextStages = bp.stages.map((arr) => arr.filter((x) => x !== instId));
+                        const targetIdx = (st.stageIndex + 1) % Math.max(2, bp.stages.length + 1);
+                        while (nextStages.length <= targetIdx) nextStages.push([]);
+                        nextStages[targetIdx].push(instId);
+                        setEditorBlueprint(
+                          { ...bp, stages: nextStages.filter((s) => s.length > 0) },
+                          true
+                        );
+                      };
                       return (
                         <button
                           key={instId}
                           type="button"
-                          onClick={() => setSelectedId(instId)}
+                          onClick={() => {
+                            if (selectedId === instId) {
+                              // 触屏友好：已选中时再次点击直接移入下一分级！
+                              moveStage();
+                            } else {
+                              setSelectedId(instId);
+                            }
+                          }}
                           title={
                             lang === 'zh'
-                              ? `${pDef.nameZh} (点击定位，右键移至下一级)`
-                              : pDef.nameEn
+                              ? `${pDef.nameZh} (点选定位，再点移至下一级)`
+                              : `${pDef.nameEn} (Tap to select, tap again to move stage)`
                           }
                           onContextMenu={(e) => {
                             e.preventDefault();
-                            const nextStages = bp.stages.map((arr) => arr.filter((x) => x !== instId));
-                            const targetIdx = (st.stageIndex + 1) % Math.max(1, nextStages.length + 1);
-                            while (nextStages.length <= targetIdx) nextStages.push([]);
-                            nextStages[targetIdx].push(instId);
-                            setEditorBlueprint(
-                              { ...bp, stages: nextStages.filter((s) => s.length > 0) },
-                              true
-                            );
+                            moveStage();
                           }}
                           style={{
-                            padding: '2px 5px',
-                            borderRadius: 5,
+                            minHeight: 44,
+                            minWidth: 52,
+                            padding: '0 7px',
+                            borderRadius: 7,
                             border: `1px solid ${
                               selectedId === instId ? UI_COLORS.accentBlue : UI_COLORS.border
                             }`,
                             backgroundColor: 'rgba(22, 36, 58, 0.85)',
                             color: UI_COLORS.textPrimary,
-                            fontSize: 10,
+                            fontSize: 11,
+                            fontWeight: 600,
                             cursor: 'pointer',
                           }}
                         >
@@ -2706,7 +2976,7 @@ export const VABEditor: React.FC = () => {
                     true
                   );
                 }}
-                style={{ width: '100%', minHeight: 36, fontSize: 12 }}
+                style={{ width: '100%', minHeight: 44, fontSize: 12.5 }}
               >
                 {lang === 'zh' ? '自动重排分级' : 'Auto-Stage'}
               </button>
@@ -2913,7 +3183,7 @@ export const VABEditor: React.FC = () => {
                       <button
                         type="button"
                         className="sw-btn sw-btn-primary"
-                        style={{ flex: 1, minHeight: 36 }}
+                        style={{ flex: 1, minHeight: 44 }}
                         onClick={() => {
                           loadBlueprintIntoEditor(ub);
                           setLibraryModalOpen(false);
@@ -2925,10 +3195,9 @@ export const VABEditor: React.FC = () => {
                       <button
                         type="button"
                         className="sw-btn sw-btn-danger sw-btn-icon"
-                        style={{ minHeight: 36, width: 36, minWidth: 36 }}
                         onClick={() => deleteSavedBlueprint(ub.id)}
                       >
-                        <ActionIcon name="trash" size={15} />
+                        <ActionIcon name="trash" size={16} />
                       </button>
                     </div>
                   </div>
@@ -2968,12 +3237,16 @@ export const VABEditor: React.FC = () => {
                     </div>
                     <div>
                       <div className="sw-tabular" style={{ fontSize: 11.5, color: UI_COLORS.accentBlue, marginBottom: 6 }}>
-                        {(pStats.totalMassKg / 1000).toFixed(1)} t · Δv {Math.round(pStats.totalDeltaVVacuum)} m/s · {pStats.partCount} 件
+                        {(pStats.totalMassKg / 1000).toFixed(1)} t · Δv{' '}
+                        {pStats.totalDeltaVVacuum < 1 && pStats.totalDeltaVSeaLevel > 0
+                          ? `${Math.round(pStats.totalDeltaVSeaLevel)} m/s (atm)`
+                          : `${Math.round(pStats.totalDeltaVVacuum)} m/s`}{' '}
+                        · {pStats.partCount} 件
                       </div>
                       <button
                         type="button"
                         className="sw-btn sw-btn-primary"
-                        style={{ width: '100%', minHeight: 36 }}
+                        style={{ width: '100%', minHeight: 44 }}
                         onClick={() => {
                           loadBlueprintIntoEditor(pb);
                           setLibraryModalOpen(false);
@@ -3008,7 +3281,7 @@ export const VABEditor: React.FC = () => {
               <button
                 type="button"
                 className="sw-btn"
-                style={{ minHeight: 34, fontSize: 12 }}
+                style={{ minHeight: 44, fontSize: 12.5 }}
                 onClick={() => {
                   const json = JSON.stringify(bp);
                   setImportJsonText(json);
@@ -3027,19 +3300,19 @@ export const VABEditor: React.FC = () => {
                 placeholder={lang === 'zh' ? '在此粘贴蓝图 JSON 字符串...' : 'Paste blueprint JSON...'}
                 style={{
                   flex: 1,
-                  height: 36,
+                  height: 44,
                   padding: '0 10px',
                   borderRadius: 8,
                   border: `1px solid ${UI_COLORS.border}`,
                   backgroundColor: UI_COLORS.panelInput,
                   color: UI_COLORS.textPrimary,
-                  fontSize: 12,
+                  fontSize: 12.5,
                 }}
               />
               <button
                 type="button"
                 className="sw-btn sw-btn-primary"
-                style={{ minHeight: 36 }}
+                style={{ minHeight: 44 }}
                 onClick={() => {
                   try {
                     const parsed = JSON.parse(importJsonText) as Blueprint;

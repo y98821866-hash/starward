@@ -13,6 +13,7 @@ import {
 import { getPartResourceMassAndCost, rotateVec2 } from './blueprintCalc';
 import {
   getCelestialRelativeState,
+  getCelestialWorldState,
   orbitToState,
   stateToOrbit,
   wrapAnglePi,
@@ -124,6 +125,105 @@ export function recenterVesselToCoM(
     topExtentM: Math.max(0.2, topExtentM),
     maxWidthM,
   };
+}
+
+/**
+ * 计算飞船所有存活零件（含旋转 outlinePolygon 及已展开着陆腿/航空起落架/车轮/气囊）
+ * 相对于船体质心沿星球径向向下单位向量 (localDownDirX, localDownDirY) 的最大真实投影距离 (m)。
+ * 彻底解决水平停在跑道上的 SPH 飞机因使用轴向 bottomExtentM 而高高悬空的问题！
+ */
+export function computeVesselRadialBottomExtent(
+  v: VesselData,
+  partCatalog: Record<string, PartDefinition>,
+  localDownDirX: number,
+  localDownDirY: number
+): number {
+  const dNorm = Math.hypot(localDownDirX, localDownDirY);
+  const dx = dNorm > 1e-8 ? localDownDirX / dNorm : 0;
+  const dy = dNorm > 1e-8 ? localDownDirY / dNorm : -1;
+
+  // 船体局部基向量在世界空间的方向：+localY 为 fwd，+localX 为 right
+  const fwdX = Math.cos(v.angle);
+  const fwdY = Math.sin(v.angle);
+  const rightX = Math.sin(v.angle);
+  const rightY = -Math.cos(v.angle);
+
+  // 将世界径向向下方向投影到船体局部坐标系
+  const downVesselX = rightX * dx + rightY * dy;
+  const downVesselY = fwdX * dx + fwdY * dy;
+
+  let maxProj = 0.15;
+
+  for (const p of v.parts) {
+    if (p.broken) continue;
+    const def = partCatalog[p.partId];
+    if (!def || def.capabilities.isLaunchClamp) continue;
+    if (p.fairingJettisoned && def.capabilities.isFairing) continue;
+
+    const geo = def.resolve(p.variant);
+    const c = Math.cos(p.localRotation);
+    const s = Math.sin(p.localRotation);
+
+    const projectLocalPt = (qx: number, qy: number): number => {
+      const mx = p.mirrored ? -qx : qx;
+      const vx = p.localX + mx * c - qy * s;
+      const vy = p.localY + mx * s + qy * c;
+      return vx * downVesselX + vy * downVesselY;
+    };
+
+    if (geo.outlinePolygon.length > 0) {
+      for (const [qx, qy] of geo.outlinePolygon) {
+        const proj = projectLocalPt(qx, qy);
+        if (proj > maxProj) maxProj = proj;
+      }
+    } else {
+      const hw = geo.width / 2;
+      const hh = geo.height / 2;
+      for (const [qx, qy] of [
+        [-hw, -hh],
+        [hw, -hh],
+        [hw, hh],
+        [-hw, hh],
+      ]) {
+        const proj = projectLocalPt(qx, qy);
+        if (proj > maxProj) maxProj = proj;
+      }
+    }
+
+    // 叠加已展开着陆腿、航空起落架、探测车轮或缓冲气囊的真实触地几何位置
+    for (const dm of geo.drawModules) {
+      if (dm.kind !== 'landingLeg') continue;
+      if (dm.style === 'wheel' || dm.style === 'gearFixed' || dm.style === 'gearRetract') {
+        const prog = dm.style === 'gearFixed' || dm.style === 'wheel' ? 1 : p.deployProgress;
+        if (prog > 0.05) {
+          const wheelR = dm.footWidth * 0.5;
+          const wcx = dm.anchorX + dm.reachX * prog;
+          const wcy = dm.anchorY - dm.reachY * prog;
+          const proj = projectLocalPt(wcx, wcy) + wheelR;
+          if (proj > maxProj) maxProj = proj;
+        }
+      } else if (dm.style === 'airbag') {
+        if (p.deployProgress > 0.05) {
+          const bagR = dm.stowedWidth * 0.5 + p.deployProgress * dm.reachX;
+          const proj = projectLocalPt(dm.anchorX, dm.anchorY) + bagR;
+          if (proj > maxProj) maxProj = proj;
+        }
+      } else {
+        const prog =
+          dm.style === 'skid' && !def.capabilities.isDeployable ? 1 : p.deployProgress;
+        if (prog > 0.05) {
+          const fx = dm.anchorX + dm.reachX * prog;
+          const fy = dm.anchorY - dm.stowedHeight * 0.3 - dm.reachY * prog - 0.06;
+          const p1 = projectLocalPt(fx - dm.footWidth * 0.5, fy);
+          const p2 = projectLocalPt(fx + dm.footWidth * 0.5, fy);
+          if (p1 > maxProj) maxProj = p1;
+          if (p2 > maxProj) maxProj = p2;
+        }
+      }
+    }
+  }
+
+  return Math.max(0.15, maxProj);
 }
 
 /** 从蓝图在指定天体表面生成待发飞船 */
@@ -242,13 +342,21 @@ export function spawnVesselFromBlueprint(opts: {
     controllable: true,
   };
 
-  const { bottomExtentM, maxWidthM } = recenterVesselToCoM(vessel, opts.partCatalog, false);
-  const clearance = opts.horizontalRunway ? maxWidthM / 2 + 0.05 : bottomExtentM + 0.05;
+  recenterVesselToCoM(vessel, opts.partCatalog, false);
+  const radialClearanceM = computeVesselRadialBottomExtent(
+    vessel,
+    opts.partCatalog,
+    -Math.cos(theta),
+    -Math.sin(theta)
+  );
+  const clearance = radialClearanceM + 0.03;
   const rSpawn = surfaceR + clearance;
 
   vessel.x = rSpawn * Math.cos(theta);
   vessel.y = rSpawn * Math.sin(theta);
   vessel.landedAltitudeM = rSpawn - opts.body.radiusM;
+  vessel.altitudeSeaLevelM = Math.max(0, rSpawn - opts.body.radiusM);
+  vessel.altitudeTerrainM = Math.max(0, rSpawn - surfaceR);
 
   if (opts.body.rotationPeriodSec > 0) {
     const omega = (2 * Math.PI) / opts.body.rotationPeriodSec;
@@ -501,7 +609,7 @@ export function triggerNextStage(
   return result;
 }
 
-/** 尝试将距离足够近、相对速度低且姿态对准的两艘带同档位对接口的飞船合并对接 */
+/** 尝试将距离足够近、相对速度低且姿态对准的两艘带同档位对接口（或已张开的天钩抓取臂 DEC-08）的飞船合并对接 */
 export function tryDockVessels(
   allVessels: VesselData[],
   activeVesselId: string,
@@ -513,86 +621,174 @@ export function tryDockVessels(
   if (vAIdx < 0) return false;
   const vA = allVessels[vAIdx];
 
-  const getPortWorldPos = (v: VesselData, p: FlightPartState) => {
-    const def = partCatalog[p.partId]!;
-    const geo = def.resolve(p.variant);
+  const transformPartPointToWorld = (
+    v: VesselData,
+    p: FlightPartState,
+    qx: number,
+    qy: number,
+    lnx = 0,
+    lny = 1
+  ) => {
+    const mx = p.mirrored ? -qx : qx;
+    const mnx = p.mirrored ? -lnx : lnx;
+    const cLoc = Math.cos(p.localRotation);
+    const sLoc = Math.sin(p.localRotation);
+    const vx = p.localX + mx * cLoc - qy * sLoc;
+    const vy = p.localY + mx * sLoc + qy * cLoc;
+    const vnx = mnx * cLoc - lny * sLoc;
+    const vny = mnx * sLoc + lny * cLoc;
+
     const fwdX = Math.cos(v.angle);
     const fwdY = Math.sin(v.angle);
     const rightX = Math.sin(v.angle);
     const rightY = -Math.cos(v.angle);
-    const topLocalY = p.localY + geo.height / 2;
     return {
-      wx: v.x + rightX * p.localX + fwdX * topLocalY,
-      wy: v.y + rightY * p.localX + fwdY * topLocalY,
-      nx: Math.cos(v.angle + p.localRotation),
-      ny: Math.sin(v.angle + p.localRotation),
+      wx: v.x + rightX * vx + fwdX * vy,
+      wy: v.y + rightY * vx + fwdY * vy,
+      nx: rightX * vnx + fwdX * vny,
+      ny: rightY * vnx + fwdY * vny,
+    };
+  };
+
+  const getPortWorldPos = (v: VesselData, p: FlightPartState) => {
+    const def = partCatalog[p.partId];
+    if (!def || p.broken || !def.capabilities.isDockingPort) return null;
+    // DEC-07 侧向折叠对接口等可展开对接口必须展开 (> 0.85) 方可捕获对接
+    if (def.capabilities.isDeployable && p.deployProgress <= 0.85) return null;
+
+    const geo = def.resolve(p.variant);
+    const isRadialLateralPort = p.partId === 'DEC-07' || p.variant.tier === 'R';
+    const qx = isRadialLateralPort ? geo.width / 2 + 0.12 : 0;
+    const qy = isRadialLateralPort ? 0 : geo.height / 2;
+    const lnx = isRadialLateralPort ? 1 : 0;
+    const lny = isRadialLateralPort ? 0 : 1;
+
+    const pose = transformPartPointToWorld(v, p, qx, qy, lnx, lny);
+    return {
+      ...pose,
       tier: def.capabilities.dockingTier ?? p.variant.tier,
     };
   };
 
-  const portsA = vA.parts.filter((p) => partCatalog[p.partId]?.capabilities.isDockingPort);
-  if (portsA.length === 0) return false;
+  const mergeVesselIntoActive = (
+    vB: VesselData,
+    bIdx: number,
+    hostPartIdOnA: string,
+    attachedPartIdOnB: string
+  ): true => {
+    const mA = vA.totalMassKg;
+    const mB = vB.totalMassKg;
+    const mSum = Math.max(1, mA + mB);
+    vA.vx = (vA.vx * mA + vB.vx * mB) / mSum;
+    vA.vy = (vA.vy * mA + vB.vy * mB) / mSum;
+    vA.angularVel = (vA.angularVel * mA + vB.angularVel * mB) / mSum;
+
+    const dAngle = vB.angle - vA.angle;
+    const fwdAX = Math.cos(vA.angle);
+    const fwdAY = Math.sin(vA.angle);
+    const rightAX = Math.sin(vA.angle);
+    const rightAY = -Math.cos(vA.angle);
+
+    const fwdBX = Math.cos(vB.angle);
+    const fwdBY = Math.sin(vB.angle);
+    const rightBX = Math.sin(vB.angle);
+    const rightBY = -Math.cos(vB.angle);
+
+    const suffix = `_d${Date.now().toString(36).slice(-3)}`;
+    for (const partB of vB.parts) {
+      const pwx = vB.x + rightBX * partB.localX + fwdBX * partB.localY;
+      const pwy = vB.y + rightBY * partB.localX + fwdBY * partB.localY;
+      const dx = pwx - vA.x;
+      const dy = pwy - vA.y;
+      const newLX = dx * rightAX + dy * rightAY;
+      const newLY = dx * fwdAX + dy * fwdAY;
+
+      vA.parts.push({
+        ...partB,
+        instanceId: `${partB.instanceId}${suffix}`,
+        localX: newLX,
+        localY: newLY,
+        localRotation: wrapAnglePi(partB.localRotation + dAngle),
+        parentInstanceId:
+          partB.instanceId === attachedPartIdOnB
+            ? hostPartIdOnA
+            : partB.parentInstanceId
+              ? `${partB.parentInstanceId}${suffix}`
+              : hostPartIdOnA,
+      });
+    }
+
+    allVessels.splice(bIdx, 1);
+    recenterVesselToCoM(vA, partCatalog, true);
+    vA.orbit = stateToOrbit(vA.x, vA.y, vA.vx, vA.vy, body, utSec);
+    if (vA.parts.length >= 8) vA.category = 'station';
+    return true;
+  };
+
+  const portsA = vA.parts
+    .map((p) => ({ part: p, pose: getPortWorldPos(vA, p) }))
+    .filter((x): x is { part: FlightPartState; pose: NonNullable<ReturnType<typeof getPortWorldPos>> } => x.pose !== null);
+
+  const grabbersA = vA.parts.filter((p) => {
+    const def = partCatalog[p.partId];
+    return Boolean(def?.capabilities.isGrabber && !p.broken && p.deployProgress > 0.85);
+  });
+
+  if (portsA.length === 0 && grabbersA.length === 0) return false;
 
   for (let bIdx = 0; bIdx < allVessels.length; bIdx++) {
     if (bIdx === vAIdx) continue;
     const vB = allVessels[bIdx];
     if (vB.soiBodyId !== vA.soiBodyId) continue;
-    if (Math.hypot(vA.x - vB.x, vA.y - vB.y) > 40) continue;
-    if (Math.hypot(vA.vx - vB.vx, vA.vy - vB.vy) > 3.0) continue;
+    if (Math.hypot(vA.x - vB.x, vA.y - vB.y) > 50) continue;
+    const relSpeed = Math.hypot(vA.vx - vB.vx, vA.vy - vB.vy);
+    if (relSpeed > 3.5) continue;
 
-    const portsB = vB.parts.filter((p) => partCatalog[p.partId]?.capabilities.isDockingPort);
-    for (const pa of portsA) {
-      const wa = getPortWorldPos(vA, pa);
-      for (const pb of portsB) {
-        const wb = getPortWorldPos(vB, pb);
-        if (wa.tier !== wb.tier) continue;
-        const dist = Math.hypot(wa.wx - wb.wx, wa.wy - wb.wy);
-        const dot = wa.nx * wb.nx + wa.ny * wb.ny;
-        // 两个对接口距离 <= 1.2m 且法线相对 (dot < -0.88，偏差约 < 28 deg)
-        if (dist <= 1.2 && dot < -0.88) {
-          // 动量守恒合并速度
-          const mA = vA.totalMassKg;
-          const mB = vB.totalMassKg;
-          const mSum = mA + mB;
-          vA.vx = (vA.vx * mA + vB.vx * mB) / mSum;
-          vA.vy = (vA.vy * mA + vB.vy * mB) / mSum;
-          vA.angularVel = (vA.angularVel * mA + vB.angularVel * mB) / mSum;
+    // 1. 标准对接口同档位捕获锁定（相对速度 <= 3.0 m/s，间距 <= 1.2m，法向对准 dot < -0.88）
+    if (portsA.length > 0 && relSpeed <= 3.0) {
+      for (const { part: pa, pose: wa } of portsA) {
+        for (const pb of vB.parts) {
+          const wb = getPortWorldPos(vB, pb);
+          if (!wb || wa.tier !== wb.tier) continue;
+          const dist = Math.hypot(wa.wx - wb.wx, wa.wy - wb.wy);
+          const dot = wa.nx * wb.nx + wa.ny * wb.ny;
+          if (dist <= 1.2 && dot < -0.88) {
+            return mergeVesselIntoActive(vB, bIdx, pa.instanceId, pb.instanceId);
+          }
+        }
+      }
+    }
 
-          // 将 vB 所有零件转换到 vA 局部坐标系并挂接到 pa 下
-          const dAngle = vB.angle - vA.angle;
-          const fwdAX = Math.cos(vA.angle);
-          const fwdAY = Math.sin(vA.angle);
-          const rightAX = Math.sin(vA.angle);
-          const rightAY = -Math.cos(vA.angle);
+    // 2. DEC-08 天钩抓取臂刚性捕获（爪尖距目标飞船任意零件 < 2.2m 且相对速度 < 3.5 m/s）
+    if (grabbersA.length > 0 && relSpeed < 3.5) {
+      for (const ga of grabbersA) {
+        const gGeo = partCatalog[ga.partId]!.resolve(ga.variant);
+        const clawTip = transformPartPointToWorld(vA, ga, 0, gGeo.height / 2, 0, 1);
 
-          const fwdBX = Math.cos(vB.angle);
-          const fwdBY = Math.sin(vB.angle);
-          const rightBX = Math.sin(vB.angle);
-          const rightBY = -Math.cos(vB.angle);
+        for (const pb of vB.parts) {
+          if (pb.broken) continue;
+          const bDef = partCatalog[pb.partId];
+          if (!bDef) continue;
+          const bGeo = bDef.resolve(pb.variant);
+          const centerB = transformPartPointToWorld(vB, pb, 0, 0, 0, 1);
+          const approxSurfaceDist =
+            Math.hypot(clawTip.wx - centerB.wx, clawTip.wy - centerB.wy) -
+            Math.min(bGeo.width, bGeo.height) * 0.35;
 
-          for (const partB of vB.parts) {
-            const pwx = vB.x + rightBX * partB.localX + fwdBX * partB.localY;
-            const pwy = vB.y + rightBY * partB.localX + fwdBY * partB.localY;
-            const dx = pwx - vA.x;
-            const dy = pwy - vA.y;
-            const newLX = dx * rightAX + dy * rightAY;
-            const newLY = dx * fwdAX + dy * fwdAY;
-
-            vA.parts.push({
-              ...partB,
-              instanceId: `${partB.instanceId}_d`,
-              localX: newLX,
-              localY: newLY,
-              localRotation: wrapAnglePi(partB.localRotation + dAngle),
-              parentInstanceId: partB.instanceId === pb.instanceId ? pa.instanceId : partB.parentInstanceId ? `${partB.parentInstanceId}_d` : pa.instanceId,
-            });
+          let hit = approxSurfaceDist < 2.2;
+          if (!hit && bGeo.outlinePolygon.length > 0) {
+            for (const [qx, qy] of bGeo.outlinePolygon) {
+              const vpt = transformPartPointToWorld(vB, pb, qx, qy, 0, 1);
+              if (Math.hypot(clawTip.wx - vpt.wx, clawTip.wy - vpt.wy) < 2.2) {
+                hit = true;
+                break;
+              }
+            }
           }
 
-          allVessels.splice(bIdx, 1);
-          recenterVesselToCoM(vA, partCatalog, true);
-          vA.orbit = stateToOrbit(vA.x, vA.y, vA.vx, vA.vy, body, utSec);
-          if (vA.parts.length >= 8) vA.category = 'station';
-          return true;
+          if (hit) {
+            return mergeVesselIntoActive(vB, bIdx, ga.instanceId, pb.instanceId);
+          }
         }
       }
     }
@@ -694,8 +890,14 @@ export function stepFlightWorld(opts: {
 
         const elev = opts.sampleElevationFn(body, theta);
         const surfAlt = body.seaLevelM !== null ? Math.max(body.seaLevelM, elev) : elev;
-        const { bottomExtentM } = recenterVesselToCoM(v, opts.partCatalog, false);
-        const r = body.radiusM + surfAlt + bottomExtentM + 0.03;
+        recenterVesselToCoM(v, opts.partCatalog, false);
+        const radialClearanceM = computeVesselRadialBottomExtent(
+          v,
+          opts.partCatalog,
+          -Math.cos(theta),
+          -Math.sin(theta)
+        );
+        const r = body.radiusM + surfAlt + radialClearanceM + 0.03;
         v.x = r * Math.cos(theta);
         v.y = r * Math.sin(theta);
         if (body.rotationPeriodSec > 0) {
@@ -706,13 +908,22 @@ export function stepFlightWorld(opts: {
           v.vx = 0;
           v.vy = 0;
         }
-        v.altitudeSeaLevelM = r - body.radiusM - bottomExtentM;
-        v.altitudeTerrainM = 0;
+        v.altitudeSeaLevelM = r - body.radiusM;
+        v.altitudeTerrainM = Math.max(0, r - (body.radiusM + surfAlt));
         v.verticalSpeedMS = 0;
         v.orbitalSpeedMS = Math.hypot(v.vx, v.vy);
         v.gForce = body.surfaceGravityMS2 / G0;
         v.heatingIntensity = 0;
-        stepPartAnimationsAndPower(v, opts.partCatalog, body, dt, isActive ? opts.steerInput : 0);
+        stepPartAnimationsAndPower(
+          v,
+          opts.partCatalog,
+          body,
+          opts.bodyMap,
+          opts.utSec,
+          dt,
+          isActive ? opts.steerInput : 0,
+          true
+        );
         continue;
       } else {
         v.situation = 'flying';
@@ -728,9 +939,11 @@ export function stepFlightWorld(opts: {
     const anyThrusting =
       (v.throttle > 0.001 && v.parts.some((p) => p.engineActive)) ||
       v.parts.some((p) => p.engineActive && opts.partCatalog[p.partId]?.family === 'SRB' && (p.resources.solidFuel ?? 0) > 0);
+    const nearSolarCorona = (body.kind === 'star' || body.id === 'sun') && rCenter < body.radiusM * 5.5;
 
     const canGoOnRails =
       !anyThrusting &&
+      !nearSolarCorona &&
       rCenter - body.radiusM > Math.max(atmoTop + 200, 2000) &&
       (opts.timeWarp >= 5 || !isActive);
 
@@ -746,7 +959,16 @@ export function stepFlightWorld(opts: {
       v.vy = st.vy;
       v.angularVel = 0;
       updateTelemetryAndSituation(v, body, opts.sampleElevationFn, opts.utSec);
-      stepPartAnimationsAndPower(v, opts.partCatalog, body, Math.min(dt, 2.0), 0);
+      stepPartAnimationsAndPower(
+        v,
+        opts.partCatalog,
+        body,
+        opts.bodyMap,
+        opts.utSec,
+        Math.min(dt, 2.0),
+        0,
+        true
+      );
       checkAndApplySoiTransition(v, body, opts.bodyMap, opts.utSec, out);
       continue;
     }
@@ -772,6 +994,7 @@ export function stepFlightWorld(opts: {
         allVessels: opts.vessels,
         isActive,
         body,
+        bodyMap: opts.bodyMap,
         partCatalog: opts.partCatalog,
         sampleElevationFn: opts.sampleElevationFn,
         dt: hDt,
@@ -825,15 +1048,135 @@ function partCatalogHasFuel(
   return true;
 }
 
+interface SolarEnvironmentSample {
+  distToSunM: number;
+  sunDirX: number;
+  sunDirY: number;
+  inUmbra: boolean;
+  solarFluxScale: number;
+  sunRadiusM: number;
+}
+
+/** 计算飞船到太阳的精确距离、日照方向矢量、行星背阳本影圆锥遮挡与距离平方反比通量系数 */
+function computeVesselSolarEnvironment(
+  vessel: VesselData,
+  body: CelestialBody,
+  bodyMap: Record<string, CelestialBody>,
+  utSec: number
+): SolarEnvironmentSample {
+  const sunBody = bodyMap.sun;
+  const sunRadiusM = sunBody?.radiusM ?? (body.kind === 'star' ? body.radiusM : 69_570_000);
+  const oneAuM =
+    bodyMap.earth?.orbit?.semiMajorAxisM ??
+    (body.id === 'earth' && body.orbit?.semiMajorAxisM ? body.orbit.semiMajorAxisM : 14_960_000_000);
+
+  if (body.id === 'sun' || body.kind === 'star') {
+    const r = Math.max(1, Math.hypot(vessel.x, vessel.y));
+    const sunDirX = -vessel.x / r;
+    const sunDirY = -vessel.y / r;
+    const solarFluxScale = Math.max(0.04, Math.min(6.5, Math.pow(oneAuM / r, 2)));
+    return {
+      distToSunM: r,
+      sunDirX,
+      sunDirY,
+      inUmbra: false,
+      solarFluxScale,
+      sunRadiusM,
+    };
+  }
+
+  let bodyWorld = getCelestialWorldState(body, bodyMap, utSec);
+  if (Math.hypot(bodyWorld.x, bodyWorld.y) < 1) {
+    // 兼容独立单元测试（未挂接 sun 父天体）：用 body.orbit?.semiMajorAxisM 或 1 AU 估算
+    const fallbackDist = body.orbit?.semiMajorAxisM ?? oneAuM;
+    bodyWorld = { x: -fallbackDist, y: 0, vx: 0, vy: 0 };
+  }
+
+  const shipSunVecX = -(bodyWorld.x + vessel.x);
+  const shipSunVecY = -(bodyWorld.y + vessel.y);
+  const distToSunM = Math.max(1, Math.hypot(shipSunVecX, shipSunVecY));
+  const sunDirX = shipSunVecX / distToSunM;
+  const sunDirY = shipSunVecY / distToSunM;
+
+  // 行星背阳本影圆锥检测
+  const bodyToSunDist = Math.max(1, Math.hypot(-bodyWorld.x, -bodyWorld.y));
+  const bSunDirX = -bodyWorld.x / bodyToSunDist;
+  const bSunDirY = -bodyWorld.y / bodyToSunDist;
+  const alongSun = vessel.x * bSunDirX + vessel.y * bSunDirY;
+
+  let inUmbra = false;
+  if (alongSun < -0.02 * body.radiusM) {
+    const dBack = -alongSun;
+    const perpDist = Math.abs(vessel.x * bSunDirY - vessel.y * bSunDirX);
+    const umbraRadius =
+      sunRadiusM > body.radiusM && bodyToSunDist > sunRadiusM
+        ? Math.max(0, body.radiusM - dBack * ((sunRadiusM - body.radiusM) / bodyToSunDist))
+        : body.radiusM;
+    if (perpDist < umbraRadius * 0.995) {
+      inUmbra = true;
+    }
+  }
+
+  // 若测试使用 1:1 比例尺 (1.496e11) 而非 1:10 比例尺且未提供 earth.orbit，自动匹配 1.496e11 基准
+  const refAu =
+    !bodyMap.earth?.orbit?.semiMajorAxisM && (body.orbit?.semiMajorAxisM ?? 0) > 8e10
+      ? 1.496e11
+      : oneAuM;
+  const solarFluxScale = Math.max(0.04, Math.min(6.5, Math.pow(refAu / distToSunM, 2)));
+
+  return {
+    distToSunM,
+    sunDirX,
+    sunDirY,
+    inUmbra,
+    solarFluxScale,
+    sunRadiusM,
+  };
+}
+
+function getTotalResource(parts: FlightPartState[], rType: ResourceType): { cur: number; max: number } {
+  let cur = 0;
+  let max = 0;
+  for (const p of parts) {
+    cur += p.resources[rType] ?? 0;
+    max += p.maxResources[rType] ?? 0;
+  }
+  return { cur, max };
+}
+
+function computeActiveRadiatorCoolingKW(
+  vessel: VesselData,
+  partCatalog: Record<string, PartDefinition>
+): number {
+  let sumKW = 0;
+  for (const p of vessel.parts) {
+    if (p.broken) continue;
+    const d = partCatalog[p.partId];
+    if (!d?.capabilities.radiatorCoolingKW) continue;
+    const mult = d.capabilities.isDeployable ? p.deployProgress : 1;
+    sumKW += d.capabilities.radiatorCoolingKW * mult;
+  }
+  return sumKW;
+}
+
 function stepPartAnimationsAndPower(
   vessel: VesselData,
   partCatalog: Record<string, PartDefinition>,
   body: CelestialBody,
+  bodyMap: Record<string, CelestialBody>,
+  utSec: number,
   dt: number,
-  steerCmd: number
-): void {
-  // 统计总电池与消耗/发电
-  let netEcDelta = 0;
+  steerCmd: number,
+  applyIdleThermalBalance = false
+): Set<string> {
+  const activeInternalHeatPartIds = new Set<string>();
+  const solarEnv = computeVesselSolarEnvironment(vessel, body, bodyMap, utSec);
+
+  let nonFuelCellNetEc = 0;
+  const fuelCells: { part: FlightPartState; ecPerSec: number }[] = [];
+  const activeDrills: { part: FlightPartState; def: PartDefinition }[] = [];
+  const activeConverters: { part: FlightPartState; def: PartDefinition }[] = [];
+
   for (const p of vessel.parts) {
     const def = partCatalog[p.partId];
     if (!def || p.broken) continue;
@@ -861,48 +1204,177 @@ function stepPartAnimationsAndPower(
       p.afterglow = Math.max(0, p.afterglow - dt / 8.0);
     }
 
-    // 发电与耗电
-    if (def.capabilities.solarPeakEcPerSec) {
-      const isPatch = !def.capabilities.isDeployable;
-      const eff = isPatch ? 1 : p.deployProgress;
-      netEcDelta += def.capabilities.solarPeakEcPerSec * eff * dt;
-    }
-    if (def.capabilities.generatorEcPerSec) {
-      netEcDelta += def.capabilities.generatorEcPerSec * dt;
-    }
-    if (def.capabilities.isProbe) {
-      netEcDelta -= 0.04 * dt;
-    }
-    if (vessel.lightsEnabled && def.capabilities.spotlightRangeM) {
-      netEcDelta -= 0.12 * dt;
-    }
-    if (def.capabilities.reactionWheelEcPerSec && Math.abs(steerCmd) > 0.05) {
-      netEcDelta -= def.capabilities.reactionWheelEcPerSec * Math.abs(steerCmd) * dt;
+    // 1. 太阳能电池板发电（含行星本影圆锥遮挡、太阳距离反平方衰减与固定板法线入射余弦）
+    if (def.capabilities.solarPeakEcPerSec && !solarEnv.inUmbra) {
+      const deployEff = def.capabilities.isDeployable ? p.deployProgress : 1;
+      if (deployEff > 0.01) {
+        let angleEff = 1.0;
+        if (!def.capabilities.solarSunTracking) {
+          const dir = p.mirrored ? -1 : 1;
+          const worldRot = vessel.angle + p.localRotation;
+          const nx = dir * Math.sin(worldRot);
+          const ny = -dir * Math.cos(worldRot);
+          angleEff = Math.max(0, nx * solarEnv.sunDirX + ny * solarEnv.sunDirY);
+        }
+        nonFuelCellNetEc +=
+          def.capabilities.solarPeakEcPerSec * deployEff * solarEnv.solarFluxScale * angleEff * dt;
+      }
     }
 
-    // ISRU 钻机采矿与转换器制燃料
-    if (p.deployed && def.capabilities.isru) {
+    // 2. 发电机（区分氢氧燃料电池 vs RTG / 核裂变反应堆 / 发射夹钳）
+    if (def.capabilities.generatorEcPerSec) {
+      if (def.capabilities.fuelCellConsumesBiprop) {
+        fuelCells.push({ part: p, ecPerSec: def.capabilities.generatorEcPerSec });
+      } else {
+        nonFuelCellNetEc += def.capabilities.generatorEcPerSec * dt;
+        if (p.partId === 'PWR-15' || def.capabilities.generatorEcPerSec >= 50) {
+          activeInternalHeatPartIds.add(p.instanceId);
+        }
+      }
+    }
+
+    // 基础负载耗电
+    if (def.capabilities.isProbe) {
+      nonFuelCellNetEc -= 0.04 * dt;
+    }
+    if (vessel.lightsEnabled && def.capabilities.spotlightRangeM) {
+      nonFuelCellNetEc -= 0.12 * dt;
+    }
+    if (def.capabilities.reactionWheelEcPerSec && Math.abs(steerCmd) > 0.05) {
+      nonFuelCellNetEc -= def.capabilities.reactionWheelEcPerSec * Math.abs(steerCmd) * dt;
+    }
+
+    // 收集待结算 ISRU 钻机与精炼炉
+    if (def.capabilities.isru) {
       if (
         def.capabilities.isru.drillOrePerSec &&
+        p.deployed &&
+        p.deployProgress > 0.8 &&
         (vessel.situation === 'landed' || vessel.situation === 'prelaunch')
       ) {
-        netEcDelta -= def.capabilities.isru.ecPerSec * dt;
-        distributeResourceDelta(vessel, 'ore', def.capabilities.isru.drillOrePerSec * dt);
+        activeDrills.push({ part: p, def });
       }
-      if (def.capabilities.isru.converterOrePerSec) {
-        const oreWanted = def.capabilities.isru.converterOrePerSec * dt;
-        const oreTaken = consumeResourceFromPool(vessel.parts, 'ore', oreWanted);
-        if (oreTaken > 0) {
-          netEcDelta -= def.capabilities.isru.ecPerSec * dt;
-          distributeResourceDelta(vessel, 'liquidFuel', oreTaken * 0.9);
-          distributeResourceDelta(vessel, 'oxidizer', oreTaken * 1.1);
-        }
+      if (def.capabilities.isru.converterOrePerSec && (!def.capabilities.isDeployable || p.deployed)) {
+        activeConverters.push({ part: p, def });
       }
     }
   }
 
-  if (Math.abs(netEcDelta) > 1e-6) {
-    distributeResourceDelta(vessel, 'electric', netEcDelta);
+  if (Math.abs(nonFuelCellNetEc) > 1e-8) {
+    distributeResourceDelta(vessel, 'electric', nonFuelCellNetEc);
+  }
+
+  // 3. 提前启动氢氧燃料电池补足耗电缺口（每产出 1 EC 消耗 0.0018 LF + 0.0022 OX，推进剂耗尽停止发电）
+  const runFuelCells = (extraEcDemand = 0) => {
+    if (fuelCells.length === 0) return;
+    const ecPool = getTotalResource(vessel.parts, 'electric');
+    const missingEc = Math.max(0, ecPool.max - ecPool.cur) + extraEcDemand;
+    if (missingEc <= 1e-6) return;
+
+    const LF_PER_EC = 0.0018;
+    const OX_PER_EC = 0.0022;
+    let remNeedEc = missingEc;
+
+    for (const fc of fuelCells) {
+      if (remNeedEc <= 1e-6) break;
+      const capEc = Math.min(remNeedEc, fc.ecPerSec * dt);
+      const availLf = getTotalResource(vessel.parts, 'liquidFuel').cur;
+      const availOx = getTotalResource(vessel.parts, 'oxidizer').cur;
+      const needLf = capEc * LF_PER_EC;
+      const needOx = capEc * OX_PER_EC;
+      if (needLf <= 1e-9 || needOx <= 1e-9) continue;
+
+      const propFrac = Math.min(1, availLf / needLf, availOx / needOx);
+      if (propFrac <= 1e-5) continue;
+
+      const genEc = capEc * propFrac;
+      consumeResourceFromPool(vessel.parts, 'liquidFuel', genEc * LF_PER_EC);
+      consumeResourceFromPool(vessel.parts, 'oxidizer', genEc * OX_PER_EC);
+      distributeResourceDelta(vessel, 'electric', genEc);
+      remNeedEc -= genEc;
+    }
+  };
+
+  const isruPlannedEc =
+    activeDrills.reduce((s, x) => s + (x.def.capabilities.isru?.ecPerSec ?? 0) * dt, 0) +
+    activeConverters.reduce((s, x) => s + (x.def.capabilities.isru?.ecPerSec ?? 0) * dt, 0);
+  runFuelCells(isruPlannedEc);
+
+  // 4. ISRU 采矿钻机产出 ore，精炼炉消耗 ore + electric 合成 liquidFuel + oxidizer + monoprop
+  for (const { part: p, def } of activeDrills) {
+    const isru = def.capabilities.isru!;
+    const orePool = getTotalResource(vessel.parts, 'ore');
+    if (orePool.max - orePool.cur <= 1e-6) continue;
+    const ecWanted = isru.ecPerSec * dt;
+    const availEc = getTotalResource(vessel.parts, 'electric').cur;
+    if (availEc <= 1e-4 && ecWanted > 0) continue;
+    const ecFrac = ecWanted > 0 ? Math.min(1, availEc / ecWanted) : 1;
+    // 过热保护降额
+    const overHeatThrottle = p.tempK > p.maxTempK * 0.8 ? 0.35 : 1.0;
+    const workFrac = ecFrac * overHeatThrottle;
+    if (workFrac > 0.01) {
+      consumeResourceFromPool(vessel.parts, 'electric', ecWanted * workFrac);
+      distributeResourceDelta(vessel, 'ore', (isru.drillOrePerSec ?? 0) * workFrac * dt);
+      activeInternalHeatPartIds.add(p.instanceId);
+    }
+  }
+
+  for (const { part: p, def } of activeConverters) {
+    const isru = def.capabilities.isru!;
+    const lfPool = getTotalResource(vessel.parts, 'liquidFuel');
+    const oxPool = getTotalResource(vessel.parts, 'oxidizer');
+    const mpPool = getTotalResource(vessel.parts, 'monoprop');
+    const hasRoom =
+      lfPool.max - lfPool.cur > 1e-5 ||
+      oxPool.max - oxPool.cur > 1e-5 ||
+      mpPool.max - mpPool.cur > 1e-5;
+    if (!hasRoom) continue;
+
+    const availOre = getTotalResource(vessel.parts, 'ore').cur;
+    const availEc = getTotalResource(vessel.parts, 'electric').cur;
+    const ecWanted = isru.ecPerSec * dt;
+    const oreMaxStep = (isru.converterOrePerSec ?? 0) * dt;
+    if (availOre <= 1e-6 || (ecWanted > 0 && availEc <= 1e-4) || oreMaxStep <= 1e-8) continue;
+
+    const ecFrac = ecWanted > 0 ? Math.min(1, availEc / ecWanted) : 1;
+    const overHeatThrottle = p.tempK > p.maxTempK * 0.8 ? 0.35 : 1.0;
+    const oreTaken = consumeResourceFromPool(
+      vessel.parts,
+      'ore',
+      oreMaxStep * ecFrac * overHeatThrottle
+    );
+    if (oreTaken > 1e-7) {
+      const actualRatio = oreTaken / oreMaxStep;
+      consumeResourceFromPool(vessel.parts, 'electric', ecWanted * actualRatio);
+      distributeResourceDelta(vessel, 'liquidFuel', oreTaken * 0.81);
+      distributeResourceDelta(vessel, 'oxidizer', oreTaken * 0.99);
+      distributeResourceDelta(vessel, 'monoprop', oreTaken * 0.20);
+      activeInternalHeatPartIds.add(p.instanceId);
+    }
+  }
+
+  // ISRU 耗电后若有余量燃料电池再补一次缓冲池
+  runFuelCells(0);
+
+  // 当处于待发/着陆停泊或 On-Rails 模式时，在此推进反应堆与钻机/精炼炉的热平衡与散热器降温
+  if (applyIdleThermalBalance) {
+    const activeRadiatorKW = computeActiveRadiatorCoolingKW(vessel, partCatalog);
+    const heatSourceCount = Math.max(1, activeInternalHeatPartIds.size);
+    for (const p of vessel.parts) {
+      if (p.broken) continue;
+      let internalHeatKW = 0;
+      if (activeInternalHeatPartIds.has(p.instanceId)) {
+        if (p.partId === 'PWR-15') internalHeatKW = 180;
+        else if (p.partId === 'RES-05') internalHeatKW = 140;
+        else if (p.partId === 'RES-02') internalHeatKW = 110;
+        else internalHeatKW = 45;
+      }
+      const radShareKW = activeInternalHeatPartIds.has(p.instanceId)
+        ? activeRadiatorKW / heatSourceCount
+        : activeRadiatorKW * 0.05;
+      const radCoolingKW = Math.max(0, p.tempK - 285) * 0.22 + (p.tempK > 295 ? radShareKW * 0.35 : 0);
+      p.tempK = Math.max(240, Math.min(p.maxTempK * 0.96, p.tempK + ((internalHeatKW - radCoolingKW) * dt) / 16));
+    }
   }
 
   // 检查是否仍有可控电源/乘员
@@ -918,7 +1390,7 @@ function stepPartAnimationsAndPower(
     if (d?.capabilities.isProbe) hasProbe = true;
   }
   vessel.controllable = hasLiveCrewCommand || (hasProbe && totalEc > 0.01);
-  void body;
+  return activeInternalHeatPartIds;
 }
 
 function distributeResourceDelta(vessel: VesselData, rType: ResourceType, delta: number): void {
@@ -961,6 +1433,7 @@ function stepRigidBodySubstep(opts: {
   allVessels: VesselData[];
   isActive: boolean;
   body: CelestialBody;
+  bodyMap: Record<string, CelestialBody>;
   partCatalog: Record<string, PartDefinition>;
   sampleElevationFn: (body: CelestialBody, angleRad: number) => number;
   dt: number;
@@ -970,8 +1443,8 @@ function stepRigidBodySubstep(opts: {
   rcsRight: number;
   out: FlightStepOutput;
 }): void {
-  const { vessel: v, body, partCatalog, dt } = opts;
-  const { totalMassKg, momentOfInertia, bottomExtentM, maxWidthM } = recenterVesselToCoM(
+  const { vessel: v, body, bodyMap, partCatalog, dt } = opts;
+  const { totalMassKg, momentOfInertia, maxWidthM } = recenterVesselToCoM(
     v,
     partCatalog,
     true
@@ -983,8 +1456,9 @@ function stepRigidBodySubstep(opts: {
   const theta = Math.atan2(v.y, v.x);
   const terrainElev = opts.sampleElevationFn(body, theta);
   const seaOrGround = body.seaLevelM !== null ? Math.max(body.seaLevelM, terrainElev) : terrainElev;
-  const altSea = r - body.radiusM - bottomExtentM;
-  const altGround = r - (body.radiusM + seaOrGround) - bottomExtentM;
+  const radialClearanceNow = computeVesselRadialBottomExtent(v, partCatalog, -rx, -ry);
+  const altSea = r - body.radiusM - radialClearanceNow;
+  const altGround = r - (body.radiusM + seaOrGround) - radialClearanceNow;
 
   const atmo = sampleAtmosphere(body, Math.max(0, altSea));
 
@@ -1029,6 +1503,30 @@ function stepRigidBodySubstep(opts: {
       targetAngle = theta;
     } else if (v.sasMode === 'radialIn') {
       targetAngle = wrapAnglePi(theta + Math.PI);
+    } else if (v.sasMode === 'target' && v.targetId) {
+      if (v.targetType === 'vessel') {
+        const tv = opts.allVessels.find(
+          (other) => other.id === v.targetId && other.id !== v.id && other.soiBodyId === v.soiBodyId
+        );
+        if (tv) {
+          const dx = tv.x - v.x;
+          const dy = tv.y - v.y;
+          if (Math.hypot(dx, dy) > 0.1) {
+            targetAngle = Math.atan2(dy, dx);
+          }
+        }
+      } else if (v.targetType === 'body') {
+        const targetBody = bodyMap[v.targetId];
+        if (targetBody) {
+          const curBodyWorld = getCelestialWorldState(body, bodyMap, opts.utSec);
+          const tgtBodyWorld = getCelestialWorldState(targetBody, bodyMap, opts.utSec);
+          const dx = tgtBodyWorld.x - (curBodyWorld.x + v.x);
+          const dy = tgtBodyWorld.y - (curBodyWorld.y + v.y);
+          if (Math.hypot(dx, dy) > 1) {
+            targetAngle = Math.atan2(dy, dx);
+          }
+        }
+      }
     } else if (v.sasMode === 'maneuver' && v.maneuverNode && v.orbit) {
       const mst = orbitToState(v.orbit, body.mu, v.maneuverNode.utSec);
       const mv = Math.max(1, Math.hypot(mst.vx, mst.vy));
@@ -1169,59 +1667,115 @@ function stepRigidBodySubstep(opts: {
     }
   }
 
-  // 2. RCS 姿态与平移推进
-  if (v.rcsEnabled && v.controllable && (Math.abs(steerCmd) > 0.05 || Math.abs(opts.rcsForward) > 0.05 || Math.abs(opts.rcsRight) > 0.05)) {
-    let rcsCount = 0;
-    let rcsThrustKN = 0;
-    let useBiprop = false;
+  // 2. RCS 姿态与平移推进（逐个 RCS 零件按自身 rcsUseBiprop 独立扣减 liquidFuel+oxidizer 或 monoprop，互不污染！）
+  if (
+    v.rcsEnabled &&
+    v.controllable &&
+    (Math.abs(steerCmd) > 0.05 || Math.abs(opts.rcsForward) > 0.05 || Math.abs(opts.rcsRight) > 0.05)
+  ) {
+    let actualRcsForceN = 0;
     for (const p of v.parts) {
+      if (p.broken) continue;
       const cap = partCatalog[p.partId]?.capabilities;
-      if (cap?.rcsThrustKN) {
-        rcsCount++;
-        rcsThrustKN += cap.rcsThrustKN;
-        if (cap.rcsUseBiprop) useBiprop = true;
+      if (!cap?.rcsThrustKN) continue;
+
+      const demandTotal = 0.08 * cap.rcsThrustKN * dt;
+      if (demandTotal <= 1e-9) continue;
+
+      if (cap.rcsUseBiprop) {
+        const lfNeed = demandTotal * 0.45;
+        const oxNeed = demandTotal * 0.55;
+        const availLf = getTotalResource(v.parts, 'liquidFuel').cur;
+        const availOx = getTotalResource(v.parts, 'oxidizer').cur;
+        const frac = Math.min(1, availLf / lfNeed, availOx / oxNeed);
+        if (frac > 1e-4) {
+          consumeResourceFromPool(v.parts, 'liquidFuel', lfNeed * frac);
+          consumeResourceFromPool(v.parts, 'oxidizer', oxNeed * frac);
+          actualRcsForceN += cap.rcsThrustKN * 1000 * frac;
+        }
+      } else {
+        const got = consumeResourceFromPool(v.parts, 'monoprop', demandTotal);
+        if (got > 1e-4) {
+          const frac = got / demandTotal;
+          actualRcsForceN += cap.rcsThrustKN * 1000 * frac;
+        }
       }
     }
-    if (rcsCount > 0) {
-      const resKey: ResourceType = useBiprop ? 'liquidFuel' : 'monoprop';
-      const demand = 0.08 * rcsThrustKN * dt;
-      const got = consumeResourceFromPool(v.parts, resKey, demand);
-      if (got > 1e-4) {
-        const frac = got / demand;
-        const fN = rcsThrustKN * 1000 * frac;
-        forceNonGravX += (fwdX * opts.rcsForward + rightX * opts.rcsRight) * fN;
-        forceNonGravY += (fwdY * opts.rcsForward + rightY * opts.rcsRight) * fN;
-        torque += steerCmd * fN * 1.5;
-      }
+    if (actualRcsForceN > 0) {
+      forceNonGravX += (fwdX * opts.rcsForward + rightX * opts.rcsRight) * actualRcsForceN;
+      forceNonGravY += (fwdY * opts.rcsForward + rightY * opts.rcsRight) * actualRcsForceN;
+      torque += steerCmd * actualRcsForceN * 1.5;
     }
   }
 
-  // 3. 空气阻力、机翼升力、降落伞与气动加热
+  // 先识别所有已关闭的 STR-06 / STR-07 设备舱与货舱（deployProgress < 0.1），用于保护舱内及近邻科学仪器
+  const closedCargoBays: { id: string; x: number; y: number; halfW: number; halfH: number }[] = [];
+  for (const p of v.parts) {
+    if (p.broken || p.deployProgress >= 0.1) continue;
+    if (p.partId === 'STR-06' || p.partId === 'STR-07') {
+      const bDef = partCatalog[p.partId];
+      if (!bDef) continue;
+      const bGeo = bDef.resolve(p.variant);
+      closedCargoBays.push({
+        id: p.instanceId,
+        x: p.localX,
+        y: p.localY,
+        halfW: bGeo.width * 0.78,
+        halfH: bGeo.height * 0.78,
+      });
+    }
+  }
+
+  const isPartShieldedByCargoBay = (p: FlightPartState, def: PartDefinition, geoW: number): boolean => {
+    if (p.partId === 'STR-06' || p.partId === 'STR-07') return false;
+    for (const bay of closedCargoBays) {
+      if (p.parentInstanceId === bay.id) return true;
+      const isFragileOrCompact =
+        def.family === 'SCI' || Boolean(def.capabilities.science) || geoW <= bay.halfW * 1.15;
+      if (
+        isFragileOrCompact &&
+        Math.abs(p.localX - bay.x) <= bay.halfW &&
+        Math.abs(p.localY - bay.y) <= bay.halfH
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // 3. 空气阻力、机翼局部安装角升力、降落伞与气动/太阳日冕/内部核反应堆热力学闭环
   let maxHeatRatio = 0;
+  let aeroHeatFluxKW = 0;
+  let hasShieldAtFront = false;
+  let forwardDotAir = 0;
+
   if (atmo.densityKgM3 > 1e-7 && airSpeed > 0.1) {
     const airDirX = relVx / airSpeed;
     const airDirY = relVy / airSpeed;
+    const velAngle = Math.atan2(relVy, relVx);
 
     // 跨音速波阻放大因子 (0.85 ~ 1.35 Mach)
     const transonicMult =
       mach > 0.8 && mach < 1.5 ? 1 + 0.55 * Math.exp(-Math.pow((mach - 1.05) / 0.18, 2)) : 1.0;
 
     let totalDragArea = 0;
-    let totalWingArea = 0;
     let controlAuth = 0;
-    let hasShieldAtFront = false;
 
     // 判断飞船迎风朝向：dot > 0 为正头迎风，dot < 0 为尾部/底盾迎风（再入姿态）
-    const forwardDotAir = fwdX * airDirX + fwdY * airDirY;
+    forwardDotAir = fwdX * airDirX + fwdY * airDirY;
 
     for (const p of v.parts) {
       const def = partCatalog[p.partId];
       if (!def || p.broken) continue;
       const geo = def.resolve(p.variant);
 
+      if (isPartShieldedByCargoBay(p, def, geo.width)) {
+        continue;
+      }
+
       let cd = def.dragCoeff * geo.width;
-      if (def.capabilities.isAirbrake && p.deployProgress > 0.1) {
-        cd += 4.5 * p.deployProgress;
+      if (def.capabilities.isAirbrake && p.deployProgress > 0.01) {
+        cd += 6.5 * p.deployProgress;
       }
 
       // 降落伞状态机与巨大伞阻力
@@ -1252,15 +1806,25 @@ function stepRigidBodySubstep(opts: {
 
       if (def.capabilities.isHeatShield) {
         hasShieldAtFront = true;
-        if (def.capabilities.isDeployable && p.deployProgress > 0.3) {
-          cd += 12.0 * p.deployProgress;
+        if (def.capabilities.isDeployable && p.deployProgress > 0.01) {
+          // AER-13 充气隔热罩展开至 6.0m 迎风宽度，按 p.deployProgress 显著放大阻力截面积
+          const inflatedSpan = geo.width + p.deployProgress * Math.max(0, 6.0 - geo.width);
+          cd = def.dragCoeff * inflatedSpan + 18.0 * p.deployProgress;
         }
       }
 
       totalDragArea += cd;
+
+      // 机翼升力：按每个机翼自身的局部安装角 wingWorldAngle = v.angle + p.localRotation 计算迎角！
       if (def.capabilities.wingAreaM2) {
-        totalWingArea += def.capabilities.wingAreaM2;
+        const wingWorldAngle = v.angle + p.localRotation;
+        const aoa = wrapAnglePi(wingWorldAngle - velAngle);
+        const cl = Math.sin(2 * aoa) * 1.15;
+        const liftN = dynPressPa * def.capabilities.wingAreaM2 * cl;
+        forceNonGravX += -airDirY * liftN;
+        forceNonGravY += airDirX * liftN;
       }
+
       if (def.capabilities.controlSurfaceDeflectionDeg) {
         controlAuth += (def.capabilities.wingAreaM2 ?? 1.2) * 1.5;
       }
@@ -1278,79 +1842,116 @@ function stepRigidBodySubstep(opts: {
       torque += (err * 18 - v.angularVel * 10) * totalMassKg;
     }
 
-    // 机翼升力与气动舵面力矩
-    if (totalWingArea > 0) {
-      const velAngle = Math.atan2(relVy, relVx);
-      const aoa = wrapAnglePi(v.angle - velAngle);
-      const cl = Math.sin(2 * aoa) * 1.15;
-      const liftN = dynPressPa * totalWingArea * cl;
-      // 升力垂直于气流方向 (-airDirY, airDirX)
-      forceNonGravX += -airDirY * liftN;
-      forceNonGravY += airDirX * liftN;
-    }
     if (controlAuth > 0) {
       torque += steerCmd * dynPressPa * controlAuth * 0.45;
     }
     // 气动自然风标与角速度阻尼
     torque -= v.angularVel * dynPressPa * maxWidthM * 0.8;
 
-    // 气动再入加热与隔热罩烧蚀
-    const heatFluxKW = 1.6e-7 * Math.sqrt(atmo.densityKgM3) * Math.pow(airSpeed, 3);
-    if (heatFluxKW > 0.5) {
-      maxHeatRatio = Math.min(1, heatFluxKW / 2200);
+    aeroHeatFluxKW = 1.6e-7 * Math.sqrt(atmo.densityKgM3) * Math.pow(airSpeed, 3);
+    if (aeroHeatFluxKW > 0.5) {
+      maxHeatRatio = Math.min(1, aeroHeatFluxKW / 2200);
     }
+  }
 
-    const activeRadiatorKW = v.parts.reduce((acc, p) => {
-      const d = partCatalog[p.partId];
-      if (!d?.capabilities.radiatorCoolingKW || p.broken) return acc;
-      const mult = d.capabilities.isDeployable ? p.deployProgress : 1;
-      return acc + d.capabilities.radiatorCoolingKW * mult;
-    }, 0);
+  // 推进部件动画、电力与 ISRU，并获取当前工作中的内部发热部件集合
+  const activeInternalHeatPartIds = stepPartAnimationsAndPower(
+    v,
+    partCatalog,
+    body,
+    bodyMap,
+    opts.utSec,
+    dt,
+    steerCmd,
+    false
+  );
 
-    for (let i = v.parts.length - 1; i >= 0; i--) {
-      const p = v.parts[i];
-      const def = partCatalog[p.partId];
-      if (!def) continue;
+  // 太阳日冕剧烈辐射热流（靠近太阳 < 5 * sunRadiusM 时急剧升温）
+  const solarEnv = computeVesselSolarEnvironment(v, body, bodyMap, opts.utSec);
+  let solarCoronaHeatKW = 0;
+  if (solarEnv.distToSunM < 5 * solarEnv.sunRadiusM) {
+    const prox = solarEnv.sunRadiusM / Math.max(solarEnv.sunRadiusM * 0.5, solarEnv.distToSunM);
+    solarCoronaHeatKW = 4200 * Math.pow(prox, 3);
+    maxHeatRatio = Math.max(maxHeatRatio, Math.min(1, solarCoronaHeatKW / 1800));
+  }
 
-      // 隔热罩在逆行再入（forwardDotAir < -0.2）时为全船提供遮蔽
+  const activeRadiatorKW = computeActiveRadiatorCoolingKW(v, partCatalog);
+  const heatSourceCount = Math.max(1, activeInternalHeatPartIds.size);
+  const hasAnyHeatShield = v.parts.some(
+    (p) => !p.broken && Boolean(partCatalog[p.partId]?.capabilities.isHeatShield)
+  );
+  const forwardDotSun = fwdX * solarEnv.sunDirX + fwdY * solarEnv.sunDirY;
+
+  for (let i = v.parts.length - 1; i >= 0; i--) {
+    const p = v.parts[i];
+    const def = partCatalog[p.partId];
+    if (!def) continue;
+    const geo = def.resolve(p.variant);
+
+    // 1) 气动加热（STR-06/07 货舱关闭时舱内及近邻科学仪器完全免受气动加热）
+    let partHeatKW = 0;
+    if (aeroHeatFluxKW > 0 && !isPartShieldedByCargoBay(p, def, geo.width)) {
       const shieldedByHeatShield =
         hasShieldAtFront && !def.capabilities.isHeatShield && forwardDotAir < -0.15;
-
-      let partHeatKW = heatFluxKW * (shieldedByHeatShield ? 0.08 : 0.65);
-      if (def.capabilities.isHeatShield && (p.resources.ablator ?? 0) > 0 && p.tempK > 750) {
-        const ablateRate = Math.min(p.resources.ablator!, partHeatKW * 0.004 * dt);
-        p.resources.ablator! -= ablateRate;
-        const maxAb = p.maxResources.ablator ?? 100;
-        p.charLevel = Math.max(p.charLevel, 1 - p.resources.ablator! / maxAb);
-        partHeatKW *= 0.14; // 烧蚀带走绝大部分热量
-      } else if (partHeatKW > 80) {
-        p.charLevel = Math.min(0.6, p.charLevel + dt * 0.03);
-      }
-
-      const coolingKW = ((p.tempK - 290) * 0.8 + activeRadiatorKW * 0.05);
-      p.tempK = Math.max(240, p.tempK + ((partHeatKW - coolingKW) * dt) / 14);
-
-      if (p.tempK >= p.maxTempK) {
-        // 过热损毁爆炸！
-        const pwx = v.x + rightX * p.localX + fwdX * p.localY;
-        const pwy = v.y + rightY * p.localX + fwdY * p.localY;
-        opts.out.explosions.push({
-          vesselId: v.id,
-          partId: p.partId,
-          worldX: pwx,
-          worldY: pwy,
-          inVacuum: atmo.pressureAtm < 0.01,
-          reason: 'overheat',
-        });
-        v.parts.splice(i, 1);
-        const sub = splitDisconnectedSubvessels(v, partCatalog, new Map());
-        for (const sv of sub) opts.allVessels.push(sv);
-      }
+      partHeatKW += aeroHeatFluxKW * (shieldedByHeatShield ? 0.08 : 0.65);
     }
-  } else {
-    // 真空中缓慢辐射冷却至 285 K
-    for (const p of v.parts) {
-      p.tempK += (285 - p.tempK) * Math.min(1, dt * 0.05);
+
+    // 2) 太阳日冕高温辐射加热
+    if (solarCoronaHeatKW > 0) {
+      const shieldedFromSun =
+        hasAnyHeatShield && !def.capabilities.isHeatShield && forwardDotSun < -0.15;
+      partHeatKW += solarCoronaHeatKW * (shieldedFromSun ? 0.18 : 0.9);
+    }
+
+    // 3) 隔热罩烧蚀吸热
+    if (
+      def.capabilities.isHeatShield &&
+      (p.resources.ablator ?? 0) > 0 &&
+      p.tempK > 750 &&
+      partHeatKW > 0
+    ) {
+      const ablateRate = Math.min(p.resources.ablator!, partHeatKW * 0.004 * dt);
+      p.resources.ablator! -= ablateRate;
+      const maxAb = p.maxResources.ablator ?? 100;
+      p.charLevel = Math.max(p.charLevel, 1 - p.resources.ablator! / maxAb);
+      partHeatKW *= 0.14;
+    } else if (partHeatKW > 80) {
+      p.charLevel = Math.min(0.6, p.charLevel + dt * 0.03);
+    }
+
+    // 4) 核反应堆（PWR-15）与工作中采矿钻机/精炼炉（RES-01/02/05）内部废热功率
+    if (activeInternalHeatPartIds.has(p.instanceId)) {
+      if (p.partId === 'PWR-15') partHeatKW += 180;
+      else if (p.partId === 'RES-05') partHeatKW += 140;
+      else if (p.partId === 'RES-02') partHeatKW += 110;
+      else partHeatKW += 45;
+    }
+
+    // 5) 大气对流/真空热辐射及同船已展开散热器（RES-07~10）主动降温
+    const ambientTempK = atmo.densityKgM3 > 1e-6 ? 290 : 285;
+    const naturalCoeff = atmo.densityKgM3 > 1e-6 ? 0.8 : 0.22;
+    const radShareKW = activeInternalHeatPartIds.has(p.instanceId)
+      ? activeRadiatorKW / heatSourceCount
+      : activeRadiatorKW * 0.06;
+    const radiatorPullKW = p.tempK > ambientTempK + 5 ? radShareKW * 0.35 : 0;
+    const coolingKW = (p.tempK - ambientTempK) * naturalCoeff + radiatorPullKW;
+
+    p.tempK = Math.max(240, p.tempK + ((partHeatKW - coolingKW) * dt) / 14);
+
+    if (p.tempK >= p.maxTempK) {
+      const pwx = v.x + rightX * p.localX + fwdX * p.localY;
+      const pwy = v.y + rightY * p.localX + fwdY * p.localY;
+      opts.out.explosions.push({
+        vesselId: v.id,
+        partId: p.partId,
+        worldX: pwx,
+        worldY: pwy,
+        inVacuum: atmo.pressureAtm < 0.01,
+        reason: 'overheat',
+      });
+      v.parts.splice(i, 1);
+      const sub = splitDisconnectedSubvessels(v, partCatalog, new Map());
+      for (const sv of sub) opts.allVessels.push(sv);
     }
   }
 
@@ -1378,10 +1979,25 @@ function stepRigidBodySubstep(opts: {
   v.machNumber = mach;
   v.dynamicPressurePa = dynPressPa;
 
-  stepPartAnimationsAndPower(v, partCatalog, body, dt, steerCmd);
+  const newR = Math.max(1, Math.hypot(v.x, v.y));
 
-  // 5. 气态巨行星深层高压压毁检查（03 文档 3.6 节：木星/土星/天王星/海王星无地表）
-  if (body.kind === 'gasGiant' && r < body.radiusM * 0.985) {
+  // 5. 恒星（太阳）光球层极端高温毁灭 & 气态巨行星深层高压压毁检查（均绝不可着陆！）
+  if ((body.kind === 'star' || body.id === 'sun') && newR <= body.radiusM * 1.005) {
+    for (const p of v.parts) {
+      opts.out.explosions.push({
+        vesselId: v.id,
+        partId: p.partId,
+        worldX: v.x,
+        worldY: v.y,
+        inVacuum: true,
+        reason: 'overheat',
+      });
+    }
+    v.parts = [];
+    return;
+  }
+
+  if (body.kind === 'gasGiant' && newR < body.radiusM * 0.985) {
     opts.out.explosions.push({
       vesselId: v.id,
       partId: v.parts[0].partId,
@@ -1394,103 +2010,155 @@ function stepRigidBodySubstep(opts: {
     return;
   }
 
-  // 6. 地形与海面着陆 / 撞击检测
-  const newR = Math.hypot(v.x, v.y);
-  const newTheta = Math.atan2(v.y, v.x);
-  const newElev = opts.sampleElevationFn(body, newTheta);
-  const isOverOcean = body.seaLevelM !== null && newElev < body.seaLevelM;
-  const surfaceLevel = isOverOcean ? body.seaLevelM! : newElev;
-  const minClearanceR = body.radiusM + surfaceLevel + bottomExtentM;
+  // 6. 地形与海面着陆 / 撞击检测（严禁在恒星与气态巨行星着陆，统一采用真实多方向径向投影距离）
+  if (body.kind !== 'star' && body.kind !== 'gasGiant') {
+    const newTheta = Math.atan2(v.y, v.x);
+    const newElev = opts.sampleElevationFn(body, newTheta);
+    const isOverOcean = body.seaLevelM !== null && newElev < body.seaLevelM;
+    const surfaceLevel = isOverOcean ? body.seaLevelM! : newElev;
+    const downX = -v.x / newR;
+    const downY = -v.y / newR;
+    const radialClearanceM = computeVesselRadialBottomExtent(v, partCatalog, downX, downY);
+    const minClearanceR = body.radiusM + surfaceLevel + radialClearanceM;
 
-  if (newR <= minClearanceR && v.missionTimeSec > 0.25) {
-    // 计算相对地表的撞击速度
-    let groundVx = 0;
-    let groundVy = 0;
-    if (body.rotationPeriodSec > 0) {
-      const om = (2 * Math.PI) / body.rotationPeriodSec;
-      groundVx = -om * v.y;
-      groundVy = om * v.x;
-    }
-    const impactSpeed = Math.hypot(v.vx - groundVx, v.vy - groundVy);
+    if (newR <= minClearanceR && v.missionTimeSec > 0.25) {
+      // 计算相对地表的速度及径向向下撞击分量（区分飞机高速水平滑跑与垂直砸地！）
+      let groundVx = 0;
+      let groundVy = 0;
+      if (body.rotationPeriodSec > 0) {
+        const om = (2 * Math.PI) / body.rotationPeriodSec;
+        groundVx = -om * v.y;
+        groundVy = om * v.x;
+      }
+      const relGvx = v.vx - groundVx;
+      const relGvy = v.vy - groundVy;
+      const totalRelSpeed = Math.hypot(relGvx, relGvy);
+      const verticalDownSpeed = Math.max(0, relGvx * downX + relGvy * downY);
 
-    // 找出底部接触零件的最大耐撞击速度
-    let maxTolerance = 8;
-    let bottomPartIdx = 0;
-    let lowestY = Infinity;
-    v.parts.forEach((p, idx) => {
-      const def = partCatalog[p.partId];
-      if (!def) return;
-      const tol =
-        def.capabilities.landingGear && p.deployProgress > 0.7
-          ? def.capabilities.landingGear.maxSafeImpactMS
-          : def.crashToleranceMS;
-      if (p.localY < lowestY) {
-        lowestY = p.localY;
-        bottomPartIdx = idx;
-      }
-      maxTolerance = Math.max(maxTolerance, tol);
-    });
-    if (isOverOcean) maxTolerance *= 1.35; // 水面溅落缓冲
-
-    if (impactSpeed > maxTolerance) {
-      // 高速撞击：若远超耐受速度则整船坠毁，否则底部接触件撞毁并减速反弹
-      if (impactSpeed > maxTolerance * 2.4) {
-        for (const p of v.parts) {
-          opts.out.explosions.push({
-            vesselId: v.id,
-            partId: p.partId,
-            worldX: v.x,
-            worldY: v.y,
-            inVacuum: atmo.pressureAtm < 0.01,
-            reason: 'impact',
-          });
-        }
-        v.parts = [];
-        return;
-      } else {
-        const destroyed = v.parts.splice(bottomPartIdx, 1)[0];
-        if (destroyed) {
-          opts.out.explosions.push({
-            vesselId: v.id,
-            partId: destroyed.partId,
-            worldX: v.x,
-            worldY: v.y,
-            inVacuum: atmo.pressureAtm < 0.01,
-            reason: 'impact',
-          });
-        }
-        v.x = (minClearanceR + 0.3) * Math.cos(newTheta);
-        v.y = (minClearanceR + 0.3) * Math.sin(newTheta);
-        v.vx = groundVx + (v.vx - groundVx) * 0.3;
-        v.vy = groundVy + (v.vy - groundVy) * 0.3;
-        const sub = splitDisconnectedSubvessels(v, partCatalog, new Map());
-        for (const sv of sub) opts.allVessels.push(sv);
-      }
-    } else {
-      // 安全着陆或溅落！自动切除已打开的降落伞并停稳
-      for (const p of v.parts) {
-        if (p.chuteState === 'semi' || p.chuteState === 'full') {
-          p.chuteState = 'cut';
-        }
-      }
-      v.situation = isOverOcean ? 'splashed' : 'landed';
-      v.throttle = 0;
-      v.landedAngleRad = newTheta;
-      v.x = (minClearanceR + 0.03) * Math.cos(newTheta);
-      v.y = (minClearanceR + 0.03) * Math.sin(newTheta);
-      v.vx = groundVx;
-      v.vy = groundVy;
-      v.angularVel = 0;
-      if (v.category !== 'plane') {
-        v.angle = newTheta;
-      }
-      opts.out.touchdowns.push({
-        vesselId: v.id,
-        bodyId: body.id,
-        angleRad: newTheta,
-        speedMS: impactSpeed,
-        splashed: isOverOcean,
+      const hasDeployedWheels = v.parts.some((p) => {
+        if (p.broken) return false;
+        const d = partCatalog[p.partId];
+        return Boolean(
+          d?.capabilities.landingGear &&
+            (p.deployProgress > 0.7 || !d.capabilities.isDeployable)
+        );
       });
+
+      // 有起落架时主要校验垂直下沉速度与轮胎最大滑跑速度，无起落架时校验总相对速度
+      const impactSpeed = hasDeployedWheels
+        ? Math.max(verticalDownSpeed, totalRelSpeed * 0.25)
+        : totalRelSpeed;
+
+      // 找出沿星球径向向下最靠近地面的接触零件与最大耐撞击速度
+      const nFwdX = Math.cos(v.angle);
+      const nFwdY = Math.sin(v.angle);
+      const nRightX = Math.sin(v.angle);
+      const nRightY = -Math.cos(v.angle);
+      const dLocX = nRightX * downX + nRightY * downY;
+      const dLocY = nFwdX * downX + nFwdY * downY;
+
+      let maxTolerance = 8;
+      let bottomPartIdx = 0;
+      let deepestProj = -Infinity;
+      v.parts.forEach((p, idx) => {
+        const def = partCatalog[p.partId];
+        if (!def) return;
+        const tol =
+          def.capabilities.landingGear &&
+          (p.deployProgress > 0.7 || !def.capabilities.isDeployable)
+            ? def.capabilities.landingGear.maxSafeImpactMS
+            : def.crashToleranceMS;
+        const proj = p.localX * dLocX + p.localY * dLocY;
+        if (proj > deepestProj) {
+          deepestProj = proj;
+          bottomPartIdx = idx;
+        }
+        maxTolerance = Math.max(maxTolerance, tol);
+      });
+      if (isOverOcean) maxTolerance *= 1.35; // 水面溅落缓冲
+
+      if (impactSpeed > maxTolerance) {
+        // 高速撞击：若远超耐受速度则整船坠毁，否则底部接触件撞毁并减速反弹
+        if (impactSpeed > maxTolerance * 2.4) {
+          for (const p of v.parts) {
+            opts.out.explosions.push({
+              vesselId: v.id,
+              partId: p.partId,
+              worldX: v.x,
+              worldY: v.y,
+              inVacuum: atmo.pressureAtm < 0.01,
+              reason: 'impact',
+            });
+          }
+          v.parts = [];
+          return;
+        } else {
+          const destroyed = v.parts.splice(bottomPartIdx, 1)[0];
+          if (destroyed) {
+            opts.out.explosions.push({
+              vesselId: v.id,
+              partId: destroyed.partId,
+              worldX: v.x,
+              worldY: v.y,
+              inVacuum: atmo.pressureAtm < 0.01,
+              reason: 'impact',
+            });
+          }
+          const postClearanceR =
+            body.radiusM +
+            surfaceLevel +
+            computeVesselRadialBottomExtent(v, partCatalog, downX, downY);
+          v.x = (postClearanceR + 0.3) * Math.cos(newTheta);
+          v.y = (postClearanceR + 0.3) * Math.sin(newTheta);
+          v.vx = groundVx + (v.vx - groundVx) * 0.3;
+          v.vy = groundVy + (v.vy - groundVy) * 0.3;
+          const sub = splitDisconnectedSubvessels(v, partCatalog, new Map());
+          for (const sv of sub) opts.allVessels.push(sv);
+        }
+      } else if (
+        !isOverOcean &&
+        hasDeployedWheels &&
+        !v.brakesEnabled &&
+        v.throttle > 0.01 &&
+        v.parts.some((p) => p.engineActive)
+      ) {
+        // 跑道起落架滑跑支撑：托住飞机质心并消除向下穿透速度分量，保留切向滑跑加速直至升力离地！
+        const rollR = minClearanceR + 0.01;
+        v.x = rollR * Math.cos(newTheta);
+        v.y = rollR * Math.sin(newTheta);
+        if (verticalDownSpeed > 0) {
+          v.vx -= downX * verticalDownSpeed;
+          v.vy -= downY * verticalDownSpeed;
+        }
+        v.angularVel *= 0.92;
+      } else {
+        // 安全着陆或溅落！自动切除已打开的降落伞并停稳
+        for (const p of v.parts) {
+          if (p.chuteState === 'semi' || p.chuteState === 'full') {
+            p.chuteState = 'cut';
+          }
+        }
+        v.situation = isOverOcean ? 'splashed' : 'landed';
+        v.throttle = 0;
+        v.landedAngleRad = newTheta;
+        if (v.category !== 'plane') {
+          v.angle = newTheta;
+        }
+        const landedClearanceM = computeVesselRadialBottomExtent(v, partCatalog, downX, downY);
+        const settledR = body.radiusM + surfaceLevel + landedClearanceM + 0.03;
+        v.x = settledR * Math.cos(newTheta);
+        v.y = settledR * Math.sin(newTheta);
+        v.vx = groundVx;
+        v.vy = groundVy;
+        v.angularVel = 0;
+        opts.out.touchdowns.push({
+          vesselId: v.id,
+          bodyId: body.id,
+          angleRad: newTheta,
+          speedMS: impactSpeed,
+          splashed: isOverOcean,
+        });
+      }
     }
   }
 

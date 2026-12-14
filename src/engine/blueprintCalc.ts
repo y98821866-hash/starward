@@ -277,8 +277,31 @@ export function reflowBlueprintConnections(
           if (pNode && cNode) {
             const pOff = rotateVec2(pNode.x, pNode.y, parent.rotation);
             const cOff = rotateVec2(cNode.x, cNode.y, child.rotation);
-            child.x = Number((parent.x + pOff.x - cOff.x).toFixed(6));
-            child.y = Number((parent.y + pOff.y - cOff.y).toFixed(6));
+            const alignedX = parent.x + pOff.x - cOff.x;
+            const alignedY = parent.y + pOff.y - cOff.y;
+
+            if (pNode.type === 'stack' && cNode.type === 'stack') {
+              const tierMatch =
+                pNode.tier === cNode.tier || Math.abs(pNode.diameter - cNode.diameter) < 0.02;
+              if (!tierMatch) {
+                const pNorm = rotateVec2(pNode.nx, pNode.ny, parent.rotation);
+                child.x = Number((alignedX + pNorm.x * 0.25).toFixed(6));
+                child.y = Number((alignedY + pNorm.y * 0.25).toFixed(6));
+                child.parentInstanceId = null;
+                child.parentNodeId = undefined;
+                child.attachedNodeId = undefined;
+              } else {
+                child.x = Number(alignedX.toFixed(6));
+                child.y = Number(alignedY.toFixed(6));
+              }
+            } else {
+              child.x = Number(alignedX.toFixed(6));
+              child.y = Number(alignedY.toFixed(6));
+            }
+          } else {
+            child.parentInstanceId = null;
+            child.parentNodeId = undefined;
+            child.attachedNodeId = undefined;
           }
         } else {
           // 径向子零件：按父零件新半宽更新横向贴合位置
@@ -297,6 +320,26 @@ export function reflowBlueprintConnections(
         }
       }
       queue.push(child.instanceId);
+    }
+  }
+
+  // 防穿地保护：重排完所有零件坐标后，计算整船最低点 minBottomY；若 < 0.05，整体上移 0.15 - minBottomY
+  if (partMap.size > 0) {
+    let minBottomY = Infinity;
+    for (const p of partMap.values()) {
+      const def = partCatalog[p.partId];
+      if (!def) continue;
+      const geo = def.resolve(p.variant);
+      const halfSpanY =
+        Math.abs(Math.cos(p.rotation)) * (geo.height / 2) +
+        Math.abs(Math.sin(p.rotation)) * (geo.width / 2);
+      minBottomY = Math.min(minBottomY, p.y - halfSpanY);
+    }
+    if (Number.isFinite(minBottomY) && minBottomY < 0.05) {
+      const shiftY = 0.15 - minBottomY;
+      for (const p of partMap.values()) {
+        p.y = Number((p.y + shiftY).toFixed(6));
+      }
     }
   }
 
@@ -438,10 +481,134 @@ export function computeBlueprintStats(
       ? blueprint.stages
       : [Array.from(entries.keys())];
 
+  // 辅助函数：将 poolIds 内的零件视作无向连接图，断开/移除给定分离器 decouplerId 后，
+  // 保留包含主控舱（isCommand || isProbe）的连通分量作为继续飞行的上面级，返回被抛离的所有 instanceId（含该分离器自身）
+  const computeJettisonedByDecoupler = (poolIds: Set<string>, decouplerId: string): Set<string> => {
+    const jettisoned = new Set<string>();
+    if (!poolIds.has(decouplerId)) return jettisoned;
+    jettisoned.add(decouplerId);
+
+    const decEnt = entries.get(decouplerId);
+    // 纯载荷蛤壳整流罩（DEC-04）仅抛离罩体自身，不切分内部载荷与底座的连接
+    if (decEnt?.def.id === 'DEC-04') {
+      return jettisoned;
+    }
+
+    const activeNodes = new Set<string>(poolIds);
+    activeNodes.delete(decouplerId);
+    if (activeNodes.size === 0) return jettisoned;
+
+    const adj = new Map<string, Set<string>>();
+    for (const id of activeNodes) adj.set(id, new Set());
+    for (const id of activeNodes) {
+      const p = entries.get(id)?.placed;
+      if (p?.parentInstanceId && activeNodes.has(p.parentInstanceId)) {
+        adj.get(id)!.add(p.parentInstanceId);
+        adj.get(p.parentInstanceId)!.add(id);
+      }
+    }
+
+    const visited = new Set<string>();
+    const components: string[][] = [];
+    for (const id of activeNodes) {
+      if (visited.has(id)) continue;
+      const comp: string[] = [];
+      const q = [id];
+      visited.add(id);
+      while (q.length > 0) {
+        const cur = q.shift()!;
+        comp.push(cur);
+        for (const nb of adj.get(cur) ?? []) {
+          if (!visited.has(nb)) {
+            visited.add(nb);
+            q.push(nb);
+          }
+        }
+      }
+      components.push(comp);
+    }
+
+    if (components.length <= 1) {
+      return jettisoned;
+    }
+
+    const scoreComp = (comp: string[]): number => {
+      let score = 0;
+      let sumY = 0;
+      for (const cid of comp) {
+        const ce = entries.get(cid);
+        if (!ce) continue;
+        if (ce.def.capabilities.isCommand) score += 10_000;
+        if (ce.def.capabilities.isProbe) score += 4_000;
+        if (blueprint.rootInstanceId === cid) score += 100;
+        sumY += ce.placed.y;
+      }
+      const avgY = comp.length > 0 ? sumY / comp.length : 0;
+      return score + avgY * 0.5 + comp.length * 0.01;
+    };
+
+    components.sort((a, b) => scoreComp(b) - scoreComp(a));
+    const keptSet = new Set<string>(components[0]);
+    for (const id of activeNodes) {
+      if (!keptSet.has(id)) {
+        jettisoned.add(id);
+      }
+    }
+    return jettisoned;
+  };
+
+  // 辅助函数：计算给定发动机在不越过未分离分离器隔板（支持 fuelLine 跨接）时可抽取的燃料池零件集合
+  const getEngineReachableFuelPool = (engineId: string, poolIds: Set<string>): Set<string> => {
+    const adj = new Map<string, Set<string>>();
+    for (const id of poolIds) adj.set(id, new Set());
+    for (const id of poolIds) {
+      const ce = entries.get(id);
+      if (!ce) continue;
+      const isBarrier = Boolean(ce.def.capabilities.decoupleForceKN && ce.def.capabilities.decoupleForceKN > 0);
+      const pid = ce.placed.parentInstanceId;
+      if (pid && poolIds.has(pid) && !isBarrier) {
+        const pEnt = entries.get(pid);
+        const parentIsBarrier = Boolean(
+          pEnt?.def.capabilities.decoupleForceKN && pEnt.def.capabilities.decoupleForceKN > 0
+        );
+        if (!parentIsBarrier) {
+          adj.get(id)!.add(pid);
+          adj.get(pid)!.add(id);
+        }
+      }
+      // DEC-10 燃料管路允许从供油侧流向受油侧
+      if (
+        ce.def.capabilities.isStrutOrFuelLine === 'fuelLine' &&
+        pid &&
+        ce.placed.targetInstanceId &&
+        poolIds.has(pid) &&
+        poolIds.has(ce.placed.targetInstanceId)
+      ) {
+        adj.get(ce.placed.targetInstanceId)!.add(pid);
+        adj.get(pid)!.add(ce.placed.targetInstanceId);
+      }
+    }
+
+    const reachable = new Set<string>();
+    if (!poolIds.has(engineId)) return reachable;
+    const q = [engineId];
+    reachable.add(engineId);
+    while (q.length > 0) {
+      const cur = q.shift()!;
+      for (const nb of adj.get(cur) ?? []) {
+        if (!reachable.has(nb)) {
+          reachable.add(nb);
+          q.push(nb);
+        }
+      }
+    }
+    return reachable;
+  };
+
   for (let sIdx = 0; sIdx < effectiveStages.length; sIdx++) {
     const stagePartIds = effectiveStages[sIdx] ?? [];
 
-    // 1. 触发本级中的分离器（抛掉分离器及其下方或侧挂的子树）与激活本级发动机
+    // 1. 触发本级中的分离器（无向图断开分离器后保留含主控舱的连通分量，抛掉其余部分与分离器自身）与激活本级发动机
     for (const pid of stagePartIds) {
       const ent = entries.get(pid);
       if (!ent || !remainingIds.has(pid)) continue;
@@ -452,10 +619,8 @@ export function computeBlueprintStats(
       }
 
       if (ent.def.capabilities.decoupleForceKN && ent.def.capabilities.decoupleForceKN > 0) {
-        // 抛掉分离器下挂的子树（以及径向分离器本身或堆叠分离器下方的所有部件）
-        const sub = collectSubtreeIds(blueprint.parts, pid);
-        // 若分离器是父节点在上方（常规火箭自上而下构建），抛掉 sub；
-        for (const sid of sub) {
+        const jettisoned = computeJettisonedByDecoupler(remainingIds, pid);
+        for (const sid of jettisoned) {
           remainingIds.delete(sid);
           activeEngines.delete(sid);
         }
@@ -471,11 +636,12 @@ export function computeBlueprintStats(
       startMassKg += e.dryKg + e.fuelKg;
     }
 
-    // 汇总当前所有激活发动机推力与质量流率
+    // 汇总当前所有激活发动机推力、质量流率及每台发动机可抽取的燃料池（绝不越过未触发的分离器偷烧上面级燃料！）
     let sumThrustVacKN = 0;
     let sumThrustSlKN = 0;
     let sumMassFlowKgPerS = 0;
-    const neededResourceTypes = new Set<ResourceType>();
+    const reachableFuelTankIds = new Set<string>();
+    const engineFuelTypes = new Map<string, Set<ResourceType>>();
 
     for (const eid of activeEngines) {
       if (!remainingIds.has(eid)) continue;
@@ -488,43 +654,109 @@ export function computeBlueprintStats(
           ? (e.engine.thrustVacuumKN * 1000) / (Math.max(10, e.engine.ispVacuum) * G0)
           : (e.engine.thrustSeaLevelKN * 1000) / (Math.max(10, e.engine.ispSeaLevel) * G0);
       sumMassFlowKgPerS += mdot;
+
+      const rTypes = new Set<ResourceType>();
       for (const rk of Object.keys(e.engine.propellants) as ResourceType[]) {
         if (rk !== 'electric' && rk !== 'intakeAir') {
-          neededResourceTypes.add(rk);
+          rTypes.add(rk);
         }
+      }
+      const pool = e.def.family === 'SRB' ? new Set([eid]) : getEngineReachableFuelPool(eid, remainingIds);
+      for (const tid of pool) {
+        reachableFuelTankIds.add(tid);
+        if (!engineFuelTypes.has(tid)) engineFuelTypes.set(tid, new Set());
+        const tSet = engineFuelTypes.get(tid)!;
+        for (const rt of rTypes) tSet.add(rt);
       }
     }
 
-    // 计算在下一级分离器切分边界以下的可用推进剂质量（不会提前烧光上面级飞船的燃料！）
+    // 若下一级包含径向分离器等半级抛离事件，仅先烧光即将被抛离分支或受限于其燃烧时间的推进剂
     const nextStageIds = effectiveStages[sIdx + 1] ?? [];
-    const protectedUpperIds = new Set<string>();
-    // 找出不属于未来即将被抛掉分支的上面级储罐：如果下一级有分离器，只有该分离器子树内的燃料在本级烧完
     let nextDecoupledPool: Set<string> | null = null;
     for (const npid of nextStageIds) {
       const nent = entries.get(npid);
-      if (nent && nent.def.capabilities.decoupleForceKN) {
-        const sub = collectSubtreeIds(blueprint.parts, npid);
+      if (nent && nent.def.capabilities.decoupleForceKN && remainingIds.has(npid)) {
+        const sub = computeJettisonedByDecoupler(remainingIds, npid);
         if (!nextDecoupledPool) nextDecoupledPool = new Set();
         for (const id of sub) nextDecoupledPool.add(id);
       }
     }
+
+    // 检查是否存在“并联半级分离”：即部分激活发动机将在下一级被抛离，而另一部分激活发动机继续留存
+    let boosterBurnLimitSec: number | null = null;
+    let coreMdotKgPerS = 0;
     if (nextDecoupledPool && nextDecoupledPool.size > 0) {
-      for (const rid of remainingIds) {
-        if (!nextDecoupledPool.has(rid)) protectedUpperIds.add(rid);
+      let jettisonedMdot = 0;
+      let keptMdot = 0;
+      for (const eid of activeEngines) {
+        if (!remainingIds.has(eid)) continue;
+        const e = entries.get(eid)!;
+        if (!e.engine) continue;
+        const mdot =
+          e.engine.thrustVacuumKN > 0
+            ? (e.engine.thrustVacuumKN * 1000) / (Math.max(10, e.engine.ispVacuum) * G0)
+            : (e.engine.thrustSeaLevelKN * 1000) / (Math.max(10, e.engine.ispSeaLevel) * G0);
+        if (nextDecoupledPool.has(eid)) jettisonedMdot += mdot;
+        else keptMdot += mdot;
+      }
+      if (jettisonedMdot > 0 && keptMdot > 0) {
+        let jettisonedFuelKg = 0;
+        for (const tid of reachableFuelTankIds) {
+          if (!nextDecoupledPool.has(tid)) continue;
+          const ent = entries.get(tid)!;
+          for (const rk of engineFuelTypes.get(tid) ?? []) {
+            const amt = ent.resources[rk] ?? 0;
+            if (amt > 0) jettisonedFuelKg += amt * RESOURCES[rk].densityKgPerUnit;
+          }
+        }
+        if (jettisonedFuelKg > 0) {
+          boosterBurnLimitSec = jettisonedFuelKg / jettisonedMdot;
+          coreMdotKgPerS = keptMdot;
+        }
       }
     }
 
     let burnableFuelKg = 0;
-    for (const rid of remainingIds) {
-      if (protectedUpperIds.has(rid)) continue;
+    let remainingCoreQuotaKg =
+      boosterBurnLimitSec !== null ? coreMdotKgPerS * boosterBurnLimitSec : Infinity;
+
+    for (const rid of reachableFuelTankIds) {
+      // 如果下一级有串联分离器且当前没有该侧发动机激活，不跨分离器的 reachableFuelTankIds 已经天然保护了上面级！
+      const isJettisonedNext = nextDecoupledPool ? nextDecoupledPool.has(rid) : true;
       const ent = entries.get(rid)!;
-      for (const rk of neededResourceTypes) {
-        const amt = ent.resources[rk] ?? 0;
-        if (amt > 0) {
-          burnableFuelKg += amt * RESOURCES[rk].densityKgPerUnit;
-          ent.resources[rk] = 0;
+      const allowedTypes = engineFuelTypes.get(rid);
+      if (!allowedTypes || allowedTypes.size === 0) continue;
+
+      if (boosterBurnLimitSec !== null && !isJettisonedNext) {
+        // 并联留存芯级：在本半级最多只烧 remainingCoreQuotaKg 质量的推进剂，余油留给抛掉助推器后的下一级
+        let tankTargetFuelKg = 0;
+        for (const rk of allowedTypes) {
+          const amt = ent.resources[rk] ?? 0;
+          if (amt > 0) tankTargetFuelKg += amt * RESOURCES[rk].densityKgPerUnit;
+        }
+        if (tankTargetFuelKg > 0 && remainingCoreQuotaKg > 0) {
+          const takeRatio = Math.min(1, remainingCoreQuotaKg / tankTargetFuelKg);
+          for (const rk of allowedTypes) {
+            const amt = ent.resources[rk] ?? 0;
+            if (amt > 0) {
+              const takenUnits = amt * takeRatio;
+              const takenKg = takenUnits * RESOURCES[rk].densityKgPerUnit;
+              burnableFuelKg += takenKg;
+              remainingCoreQuotaKg = Math.max(0, remainingCoreQuotaKg - takenKg);
+              ent.resources[rk] = amt - takenUnits;
+            }
+          }
+        }
+      } else {
+        for (const rk of allowedTypes) {
+          const amt = ent.resources[rk] ?? 0;
+          if (amt > 0) {
+            burnableFuelKg += amt * RESOURCES[rk].densityKgPerUnit;
+            ent.resources[rk] = 0;
+          }
         }
       }
+
       // 更新剩余燃料质量
       let remFuel = 0;
       for (const [k, v] of Object.entries(ent.resources)) {

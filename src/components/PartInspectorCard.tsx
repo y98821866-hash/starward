@@ -215,6 +215,8 @@ export const PartInspectorCard: React.FC<{
       style={{
         borderRadius: 14,
         padding: compact ? 12 : 16,
+        maxHeight: 'calc(100vh - var(--safe-top) - var(--safe-bottom) - 136px)',
+        overflowY: 'auto',
         display: 'flex',
         flexDirection: 'column',
         gap: 12,

@@ -314,6 +314,8 @@ export class ParticleSystem {
     dirY: number;
     vesselVx: number;
     vesselVy: number;
+    atmoVx?: number;
+    atmoVy?: number;
     plumeType: PlumeType;
     exitDiameterM: number;
     throttle: number;
@@ -323,8 +325,10 @@ export class ParticleSystem {
     dt: number;
   }): void {
     if (opts.throttle <= 0.02) return;
+    const airVx = opts.atmoVx ?? 0;
+    const airVy = opts.atmoVy ?? 0;
 
-    // 发射台导流槽巨量白烟（离台 150m 内）
+    // 发射台导流槽巨量白烟（离台 150m 内，携带当地共转大气基准速度向左右对称水平冲出！）
     if (opts.hasAtmosphere && opts.isOnPad && opts.altitudeM < 150) {
       const count = Math.min(8, Math.ceil(90 * opts.throttle * opts.dt));
       for (let i = 0; i < count; i++) {
@@ -336,8 +340,8 @@ export class ParticleSystem {
           kind: 'smoke',
           x: opts.worldX + (Math.random() - 0.5) * 2,
           y: opts.worldY + (Math.random() - 0.5) * 2,
-          vx: perpX * spd + (Math.random() - 0.5) * 4,
-          vy: perpY * spd + (Math.random() - 0.5) * 4,
+          vx: airVx + perpX * spd + (Math.random() - 0.5) * 4,
+          vy: airVy + perpY * spd + (Math.random() - 0.5) * 4,
           age: 0,
           maxAge: 5 + Math.random() * 4,
           sizeStart: 2.2,
@@ -369,8 +373,8 @@ export class ParticleSystem {
           kind: 'smoke',
           x: opts.worldX,
           y: opts.worldY,
-          vx: opts.vesselVx * 0.25 + opts.dirX * spd + (Math.random() - 0.5) * 3,
-          vy: opts.vesselVy * 0.25 + opts.dirY * spd + (Math.random() - 0.5) * 3,
+          vx: airVx + (opts.vesselVx - airVx) * 0.25 + opts.dirX * spd + (Math.random() - 0.5) * 3,
+          vy: airVy + (opts.vesselVy - airVy) * 0.25 + opts.dirY * spd + (Math.random() - 0.5) * 3,
           age: 0,
           maxAge: isSolid ? 7 + Math.random() * 3 : 5 + Math.random() * 3,
           sizeStart: opts.exitDiameterM * (isSolid ? 1.2 : 0.95),
@@ -426,7 +430,9 @@ export class ParticleSystem {
     downX: number,
     downY: number,
     isLiftoffFlakes: boolean,
-    dt: number
+    dt: number,
+    baseVx = 0,
+    baseVy = 0
   ): void {
     const rate = isLiftoffFlakes ? 16 : 6;
     if (Math.random() > rate * dt) return;
@@ -435,8 +441,8 @@ export class ParticleSystem {
         kind: 'frostFlake',
         x: worldX + (Math.random() - 0.5) * 1.5,
         y: worldY + (Math.random() - 0.5) * 2.5,
-        vx: downX * (2 + Math.random() * 3),
-        vy: downY * (2 + Math.random() * 3),
+        vx: baseVx + downX * (2 + Math.random() * 3),
+        vy: baseVy + downY * (2 + Math.random() * 3),
         age: 0,
         maxAge: 2.2,
         sizeStart: 0.18,
@@ -455,8 +461,8 @@ export class ParticleSystem {
         kind: 'cryoMist',
         x: worldX + (Math.random() - 0.5) * 1.4,
         y: worldY + (Math.random() - 0.5) * 2.0,
-        vx: downX * 1.1 + (Math.random() - 0.5) * 0.4,
-        vy: downY * 1.1 + (Math.random() - 0.5) * 0.4,
+        vx: baseVx + downX * 1.1 + (Math.random() - 0.5) * 0.4,
+        vy: baseVy + downY * 1.1 + (Math.random() - 0.5) * 0.4,
         age: 0,
         maxAge: 3.8,
         sizeStart: 0.5,
@@ -483,10 +489,14 @@ export class ParticleSystem {
     inVacuum: boolean;
     intensity: number;
     dt: number;
+    baseVx?: number;
+    baseVy?: number;
   }): void {
     const count = Math.floor(45 * opts.intensity * opts.dt + (Math.random() < 0.5 ? 1 : 0));
     const tanX = opts.upY;
     const tanY = -opts.upX;
+    const bvx = opts.baseVx ?? 0;
+    const bvy = opts.baseVy ?? 0;
     for (let i = 0; i < count; i++) {
       const side = Math.random() < 0.5 ? -1 : 1;
       const spd = 8 + Math.random() * 12;
@@ -494,8 +504,8 @@ export class ParticleSystem {
         kind: 'dust',
         x: opts.worldX,
         y: opts.worldY,
-        vx: tanX * side * spd + opts.upX * (opts.inVacuum ? 3.5 : 1.5),
-        vy: tanY * side * spd + opts.upY * (opts.inVacuum ? 3.5 : 1.5),
+        vx: bvx + tanX * side * spd + opts.upX * (opts.inVacuum ? 3.5 : 1.5),
+        vy: bvy + tanY * side * spd + opts.upY * (opts.inVacuum ? 3.5 : 1.5),
         age: 0,
         maxAge: opts.inVacuum ? 1.2 : 2.8,
         sizeStart: opts.inVacuum ? 0.35 : 0.9,
@@ -710,7 +720,14 @@ export class ParticleSystem {
     }
   }
 
-  public step(dt: number, gravX: number, gravY: number, hasAtmosphere: boolean): void {
+  public step(
+    dt: number,
+    gravX: number,
+    gravY: number,
+    hasAtmosphere: boolean,
+    atmoVx = 0,
+    atmoVy = 0
+  ): void {
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.age += dt;
@@ -722,10 +739,11 @@ export class ParticleSystem {
         p.vx += gravX * dt;
         p.vy += gravY * dt;
       }
-      if (hasAtmosphere && (p.kind === 'spark' || p.kind === 'smoke')) {
-        const drag = p.kind === 'smoke' ? 0.85 : 0.4;
-        p.vx *= Math.max(0, 1 - drag * dt);
-        p.vy *= Math.max(0, 1 - drag * dt);
+      if (hasAtmosphere && (p.kind === 'spark' || p.kind === 'smoke' || p.kind === 'cryoMist' || p.kind === 'dust')) {
+        const drag = p.kind === 'smoke' || p.kind === 'cryoMist' ? 0.85 : 0.45;
+        const damp = Math.max(0, 1 - drag * dt);
+        p.vx = atmoVx + (p.vx - atmoVx) * damp;
+        p.vy = atmoVy + (p.vy - atmoVy) * damp;
       }
       p.x += p.vx * dt;
       p.y += p.vy * dt;

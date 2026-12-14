@@ -75,8 +75,9 @@ export const SpaceCenterView: React.FC = () => {
   const [timeOffsetSec, setTimeOffsetSec] = useState<number>(0);
   const [weather, setWeather] = useState<'clear' | 'partlyCloudy' | 'overcast'>('partlyCloudy');
 
-  // 获取发射台上展示的待发火箭蓝图
+  // 获取发射台上展示的待发火箭蓝图（06 §10：新开生涯存档未保存/发射前发射台空无一物）
   const padBlueprint = useMemo(() => {
+    if (!save.lastPadBlueprintId) return null;
     return (
       save.savedBlueprints.find((b) => b.id === save.lastPadBlueprintId) ??
       STARTER_BLUEPRINTS.find((b) => b.id === save.lastPadBlueprintId) ??
@@ -318,7 +319,7 @@ export const SpaceCenterView: React.FC = () => {
         }}
       />
 
-      {/* 顶部全局状态与货币栏 */}
+      {/* 顶部全局状态与货币栏（在 1080x810 iPad 最窄横屏下严格保持单行不折行 + >=44px 热区） */}
       <header
         className="sw-glass-panel"
         style={{
@@ -326,24 +327,25 @@ export const SpaceCenterView: React.FC = () => {
           top: 'calc(var(--safe-top) + 10px)',
           left: 'calc(var(--safe-left) + 12px)',
           right: 'calc(var(--safe-right) + 12px)',
-          minHeight: 54,
+          minHeight: 56,
           borderRadius: 14,
-          padding: '6px 14px',
+          padding: '6px 12px',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: 12,
+          gap: 8,
           zIndex: 20,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-          <StarwardLogo size={34} showText />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+          <StarwardLogo size={32} showText />
           <span
             style={{
-              padding: '3px 10px',
+              padding: '3px 9px',
               borderRadius: 999,
-              fontSize: 12,
+              fontSize: 11.5,
               fontWeight: 700,
+              whiteSpace: 'nowrap',
               backgroundColor: isCareer
                 ? 'rgba(61, 165, 255, 0.2)'
                 : 'rgba(232, 198, 106, 0.2)',
@@ -353,19 +355,18 @@ export const SpaceCenterView: React.FC = () => {
           >
             {isCareer
               ? lang === 'zh'
-                ? '生涯模式 · 赤道星港'
-                : 'CAREER · EQUATORIAL SPACEPORT'
+                ? '生涯'
+                : 'CAREER'
               : lang === 'zh'
-                ? '沙盒模式 · 赤道星港'
-                : 'SANDBOX · EQUATORIAL SPACEPORT'}
+                ? '沙盒'
+                : 'SANDBOX'}
           </span>
           <span
             className="sw-tabular"
-            style={{ fontSize: 12.5, color: UI_COLORS.textSecondary }}
+            style={{ fontSize: 12, color: UI_COLORS.textSecondary, whiteSpace: 'nowrap' }}
           >
             {formatGameDate(save.utSec + timeOffsetSec, lang)}
           </span>
-          {/* 昼夜与天气快捷切换（欣赏星港朝阳、黄昏与璀璨夜景灯光） */}
           <button
             type="button"
             className="sw-btn"
@@ -373,10 +374,10 @@ export const SpaceCenterView: React.FC = () => {
               audioEngine.playUiClick();
               setTimeOffsetSec((t) => t + 5400);
             }}
-            style={{ minHeight: 36, padding: '0 10px', fontSize: 12 }}
+            style={{ minHeight: 44, padding: '0 10px', fontSize: 12.5 }}
             title={lang === 'zh' ? '快进 1.5 小时切换星港昼夜晨昏' : 'Advance time of day'}
           >
-            {lang === 'zh' ? '昼夜流转' : 'Day/Night'}
+            {lang === 'zh' ? '昼夜' : 'Time'}
           </button>
           <button
             type="button"
@@ -387,7 +388,7 @@ export const SpaceCenterView: React.FC = () => {
                 w === 'clear' ? 'partlyCloudy' : w === 'partlyCloudy' ? 'overcast' : 'clear'
               );
             }}
-            style={{ minHeight: 36, padding: '0 10px', fontSize: 12 }}
+            style={{ minHeight: 44, padding: '0 10px', fontSize: 12.5 }}
           >
             {weather === 'clear'
               ? lang === 'zh'
@@ -404,43 +405,45 @@ export const SpaceCenterView: React.FC = () => {
         </div>
 
         {/* 右侧生涯三货币 + 快捷按钮 */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           {isCareer && (
             <div
               style={{
                 display: 'flex',
                 alignItems: 'center',
-                gap: 14,
-                padding: '6px 14px',
+                gap: 11,
+                minHeight: 44,
+                padding: '4px 12px',
                 borderRadius: 10,
                 backgroundColor: 'rgba(9, 15, 26, 0.72)',
                 border: `1px solid ${UI_COLORS.border}`,
                 position: 'relative',
+                whiteSpace: 'nowrap',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <CurrencyIcon kind="funds" size={18} />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                <CurrencyIcon kind="funds" size={17} />
                 <span
                   className="sw-tabular"
-                  style={{ fontWeight: 700, fontSize: 14, color: UI_COLORS.milestoneGold }}
+                  style={{ fontWeight: 700, fontSize: 13.5, color: UI_COLORS.milestoneGold }}
                 >
                   {Math.round(save.funds).toLocaleString()}
                 </span>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <CurrencyIcon kind="science" size={18} />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                <CurrencyIcon kind="science" size={17} />
                 <span
                   className="sw-tabular"
-                  style={{ fontWeight: 700, fontSize: 14, color: UI_COLORS.scienceBlue }}
+                  style={{ fontWeight: 700, fontSize: 13.5, color: UI_COLORS.scienceBlue }}
                 >
                   {save.science.toFixed(1)}
                 </span>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <CurrencyIcon kind="reputation" size={18} />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                <CurrencyIcon kind="reputation" size={17} />
                 <span
                   className="sw-tabular"
-                  style={{ fontWeight: 700, fontSize: 14, color: UI_COLORS.reputationPurple }}
+                  style={{ fontWeight: 700, fontSize: 13.5, color: UI_COLORS.reputationPurple }}
                 >
                   {Math.round(save.reputation)}
                 </span>
@@ -520,9 +523,15 @@ export const SpaceCenterView: React.FC = () => {
                 <span style={{ fontSize: 19, fontWeight: 700 }}>
                   {lang === 'zh' ? selSpec.nameZh : selSpec.nameEn}
                 </span>
-                <span style={{ color: UI_COLORS.milestoneGold, fontSize: 14, letterSpacing: 2 }}>
-                  {'★'.repeat(selLvl)}
-                  <span style={{ color: UI_COLORS.border }}>{'★'.repeat(3 - selLvl)}</span>
+                <span style={{ display: 'inline-flex', gap: 2 }}>
+                  {[1, 2, 3].map((st) => (
+                    <ActionIcon
+                      key={st}
+                      name="star"
+                      size={14}
+                      color={st <= selLvl ? UI_COLORS.milestoneGold : UI_COLORS.border}
+                    />
+                  ))}
                 </span>
               </div>
               <div style={{ fontSize: 12.5, color: UI_COLORS.accentBlue, marginTop: 2 }}>
@@ -555,9 +564,13 @@ export const SpaceCenterView: React.FC = () => {
             >
               <span>
                 {selectedBuilding === 'launchpad' || selectedBuilding === 'runway'
-                  ? lang === 'zh'
-                    ? `立即发射 (${padBlueprint.name})`
-                    : `Launch (${padBlueprint.name})`
+                  ? padBlueprint
+                    ? lang === 'zh'
+                      ? `立即发射 (${padBlueprint.name})`
+                      : `Launch (${padBlueprint.name})`
+                    : lang === 'zh'
+                      ? '部署并立即发射'
+                      : 'Deploy & Launch'
                   : lang === 'zh'
                     ? `进入${selSpec.nameZh}`
                     : `Open ${selSpec.nameEn}`}
@@ -922,7 +935,7 @@ const RndTechTreeModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }> = (
                       border: `1px solid ${unlocked ? UI_COLORS.success : UI_COLORS.scienceBlue}77`,
                     }}
                   >
-                    {unlocked ? '✓' : node.costScience}
+                    {unlocked ? <ActionIcon name="check" size={11} color="#081510" /> : node.costScience}
                   </span>
                 </button>
               );
@@ -975,7 +988,10 @@ const RndTechTreeModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }> = (
                   textAlign: 'center',
                 }}
               >
-                {lang === 'zh' ? '✓ 已掌握该项航天技术' : '✓ Technology Researched'}
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, justifyContent: 'center' }}>
+                  <ActionIcon name="check" size={15} color={UI_COLORS.success} />
+                  <span>{lang === 'zh' ? '已掌握该项航天技术' : 'Technology Researched'}</span>
+                </span>
               </div>
             ) : (
               <button
@@ -1199,7 +1215,7 @@ const MissionControlModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }> 
                           type="button"
                           className="sw-btn sw-btn-launch"
                           onClick={() => acceptContract(c.id)}
-                          style={{ minHeight: 42, padding: '0 16px' }}
+                          style={{ minHeight: 44, padding: '0 16px' }}
                         >
                           {lang === 'zh' ? '承接任务' : 'Accept'}
                         </button>
@@ -1209,7 +1225,7 @@ const MissionControlModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }> 
                           type="button"
                           className="sw-btn sw-btn-danger"
                           onClick={() => cancelContract(c.id)}
-                          style={{ minHeight: 40, padding: '0 14px' }}
+                          style={{ minHeight: 44, padding: '0 14px' }}
                         >
                           {lang === 'zh' ? '终止' : 'Cancel'}
                         </button>
@@ -1233,7 +1249,11 @@ const MissionControlModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }> 
                             color: obj.completed ? UI_COLORS.success : UI_COLORS.textPrimary,
                           }}
                         >
-                          <span>{obj.completed ? '✓' : '○'}</span>
+                          {obj.completed ? (
+                            <ActionIcon name="check" size={14} color={UI_COLORS.success} />
+                          ) : (
+                            <span style={{ width: 10, height: 10, borderRadius: '50%', border: `1.5px solid ${UI_COLORS.textSecondary}`, display: 'inline-block' }} />
+                          )}
                           <span>{lang === 'zh' ? obj.textZh : obj.textEn}</span>
                         </div>
                       ))}
@@ -1460,9 +1480,15 @@ const AstronautComplexModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }
                 <AstronautPortraitSvg profile={a} size={104} />
                 <div style={{ fontWeight: 700, fontSize: 15 }}>{a.name}</div>
                 <div style={{ fontSize: 12, color: UI_COLORS.textSecondary }}>{roleLabel(a.role)}</div>
-                <div style={{ fontSize: 12, color: UI_COLORS.milestoneGold }}>
-                  {'★'.repeat(Math.max(1, a.level))}
-                  <span style={{ color: UI_COLORS.border }}>{'★'.repeat(Math.max(0, 5 - Math.max(1, a.level)))}</span>
+                <div style={{ display: 'inline-flex', gap: 2 }}>
+                  {[1, 2, 3, 4, 5].map((st) => (
+                    <ActionIcon
+                      key={st}
+                      name="star"
+                      size={13}
+                      color={st <= Math.max(1, a.level) ? UI_COLORS.milestoneGold : UI_COLORS.border}
+                    />
+                  ))}
                 </div>
                 <span
                   style={{
@@ -1519,7 +1545,7 @@ const AstronautComplexModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }
                   type="button"
                   className="sw-btn sw-btn-primary"
                   onClick={() => hireAstronaut(c.id)}
-                  style={{ width: '100%', minHeight: 38, marginTop: 4 }}
+                  style={{ width: '100%', minHeight: 44, marginTop: 4 }}
                 >
                   {lang === 'zh' ? '招募入列' : 'Hire'}
                 </button>
@@ -1606,7 +1632,7 @@ const ArchivesCodexModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }> =
   onClose,
 }) => {
   const save = useGameStore((s) => s.save);
-  const [section, setSection] = useState<'codex' | 'secrets' | 'medals'>('codex');
+  const [section, setSection] = useState<'codex' | 'science' | 'secrets' | 'medals'>('codex');
   const [bodyId, setBodyId] = useState<string>('earth');
 
   const body = CELESTIAL_MAP[bodyId] ?? ALL_CELESTIAL_BODIES[3];
@@ -1629,6 +1655,13 @@ const ArchivesCodexModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }> =
           onChange={setSection}
           options={[
             { value: 'codex', label: lang === 'zh' ? '26 天体地理与地标图鉴' : 'Planetary Atlas' },
+            {
+              value: 'science',
+              label:
+                lang === 'zh'
+                  ? `科研采样矩阵 (${Object.keys(save.completedScienceKeys).length})`
+                  : 'Science Matrix',
+            },
             {
               value: 'secrets',
               label:
@@ -1661,8 +1694,8 @@ const ArchivesCodexModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }> =
                       setBodyId(b.id);
                     }}
                     style={{
-                      padding: '6px 12px',
-                      minHeight: 38,
+                      padding: '6px 14px',
+                      minHeight: 44,
                       borderRadius: 999,
                       border: `1px solid ${active ? b.themeColor : UI_COLORS.border}`,
                       backgroundColor: active ? `${b.themeColor}33` : 'rgba(13,22,38,0.75)',
@@ -1794,6 +1827,104 @@ const ArchivesCodexModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }> =
           </>
         )}
 
+        {section === 'science' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 6 }}>
+              {ALL_CELESTIAL_BODIES.map((b) => {
+                const active = b.id === body.id;
+                return (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onClick={() => {
+                      audioEngine.playUiClick();
+                      setBodyId(b.id);
+                    }}
+                    style={{
+                      padding: '6px 14px',
+                      minHeight: 44,
+                      borderRadius: 999,
+                      border: `1px solid ${active ? b.themeColor : UI_COLORS.border}`,
+                      backgroundColor: active ? `${b.themeColor}33` : 'rgba(13,22,38,0.75)',
+                      color: UI_COLORS.textPrimary,
+                      fontSize: 12.5,
+                      fontWeight: active ? 700 : 500,
+                      whiteSpace: 'nowrap',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {lang === 'zh' ? b.nameZh : b.nameEn}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div
+              style={{
+                borderRadius: 12,
+                border: `1px solid ${UI_COLORS.border}`,
+                overflow: 'hidden',
+                backgroundColor: 'rgba(11, 18, 32, 0.82)',
+              }}
+            >
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: '180px repeat(6, 1fr)',
+                  padding: '10px 12px',
+                  borderBottom: `1px solid ${UI_COLORS.border}`,
+                  fontSize: 12,
+                  fontWeight: 700,
+                  color: UI_COLORS.scienceBlue,
+                }}
+              >
+                <span>{lang === 'zh' ? '地貌分区' : 'Biome'}</span>
+                <span>{lang === 'zh' ? '地表' : 'Landed'}</span>
+                <span>{lang === 'zh' ? '溅落' : 'Splash'}</span>
+                <span>{lang === 'zh' ? '低空' : 'Fly Low'}</span>
+                <span>{lang === 'zh' ? '高空' : 'Fly High'}</span>
+                <span>{lang === 'zh' ? '低轨' : 'Space Low'}</span>
+                <span>{lang === 'zh' ? '高轨' : 'Space High'}</span>
+              </div>
+              {body.biomes.map((bm) => {
+                const sits = ['landed', 'splashed', 'flyingLow', 'flyingHigh', 'inSpaceLow', 'inSpaceHigh'] as const;
+                return (
+                  <div
+                    key={bm.id}
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: '180px repeat(6, 1fr)',
+                      padding: '8px 12px',
+                      borderBottom: '1px solid rgba(42, 58, 82, 0.35)',
+                      fontSize: 12,
+                      alignItems: 'center',
+                    }}
+                  >
+                    <span style={{ fontWeight: 600 }}>{lang === 'zh' ? bm.nameZh : bm.nameEn}</span>
+                    {sits.map((sit) => {
+                      const count = Object.entries(save.completedScienceKeys).filter(
+                        ([k, ratio]) => ratio > 0 && k.endsWith(`:${body.id}:${sit}:${bm.id}`)
+                      ).length;
+                      return (
+                        <span
+                          key={sit}
+                          className="sw-tabular"
+                          style={{
+                            color: count > 0 ? UI_COLORS.success : UI_COLORS.textDisabled,
+                            fontWeight: count > 0 ? 700 : 400,
+                          }}
+                        >
+                          {count > 0 ? `${count} 项` : '—'}
+                        </span>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {section === 'secrets' && (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 12 }}>
             {EASTER_EGGS.map((egg) => {
@@ -1813,7 +1944,7 @@ const ArchivesCodexModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }> =
                   }}
                 >
                   <div style={{ fontSize: 15, fontWeight: 700, color: found ? UI_COLORS.milestoneGold : UI_COLORS.textSecondary }}>
-                    {found ? (lang === 'zh' ? egg.nameZh : egg.nameEn) : '★ 未知深空异常信号'}
+                    {found ? (lang === 'zh' ? egg.nameZh : egg.nameEn) : (lang === 'zh' ? '未知深空异常信号' : 'Unknown Deep-Space Anomaly')}
                   </div>
                   <div style={{ fontSize: 12.5, color: UI_COLORS.textSecondary, lineHeight: 1.5 }}>
                     {found
@@ -1860,16 +1991,10 @@ const ArchivesCodexModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }> =
                       stroke={unlocked ? '#FFF0B8' : '#33455E'}
                       strokeWidth="1.2"
                     />
-                    <text
-                      x="24"
-                      y="30"
-                      textAnchor="middle"
+                    <path
+                      d="M24 16l2.4 5 5.6.8-4 3.9.9 5.5L24 28.6l-4.9 2.6.9-5.5-4-3.9 5.6-.8L24 16Z"
                       fill={unlocked ? UI_COLORS.milestoneGold : '#5E7290'}
-                      fontSize="15"
-                      fontWeight="700"
-                    >
-                      ★
-                    </text>
+                    />
                   </svg>
                   <div>
                     <div style={{ fontWeight: 700, fontSize: 14, color: unlocked ? UI_COLORS.milestoneGold : UI_COLORS.textPrimary }}>

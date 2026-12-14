@@ -123,30 +123,43 @@ export const MainMenu: React.FC<MainMenuProps> = ({
       ctx.fillStyle = surfGrad;
       ctx.fillRect(0, h * 0.55, w, h * 0.5);
 
-      // 缓慢旋转漂移的云层弧带
-      ctx.strokeStyle = 'rgba(235, 244, 255, 0.22)';
-      ctx.lineWidth = 10;
-      for (let c = 0; c < 5; c++) {
-        const a0 = -Math.PI * 0.62 + c * 0.08 + ((elapsed * 0.002) % 0.2);
+      // 缓慢旋转漂移的柔边流云弧带
+      ctx.save();
+      ctx.lineCap = 'round';
+      for (let c = 0; c < 7; c++) {
+        const a0 = -Math.PI * 0.61 + c * 0.068 + ((elapsed * 0.0018) % 0.18);
+        const span = 0.028 + (c % 3) * 0.016;
+        ctx.strokeStyle = c % 2 === 0 ? 'rgba(235, 245, 255, 0.13)' : 'rgba(255, 224, 190, 0.1)';
+        ctx.lineWidth = 5 + (c % 3) * 3;
         ctx.beginPath();
-        ctx.arc(earthCx, earthCy, earthR - 14 - c * 16, a0, a0 + 0.05);
+        ctx.arc(earthCx, earthCy, earthR - 10 - c * 14, a0, a0 + span);
         ctx.stroke();
       }
+      ctx.restore();
 
-      // 左侧夜面城市星点暖光 (#FFC66B)
-      ctx.fillStyle = 'rgba(255, 198, 107, 0.72)';
-      for (let k = 0; k < 22; k++) {
-        const cxCity = w * (0.12 + ((k * 37) % 34) * 0.01);
-        const cyCity = h * (0.76 + ((k * 19) % 20) * 0.01);
+      // 左侧夜面城市群琥珀暖光点阵 (#FFC66B) 与柔和光晕
+      for (let k = 0; k < 38; k++) {
+        const cluster = k % 5;
+        const baseU = 0.1 + cluster * 0.08 + (((k * 29) % 17) - 8) * 0.0045;
+        const baseV = 0.75 + (((k * 43) % 23) * 0.0095);
+        const cxCity = w * baseU;
+        const cyCity = h * baseV;
+        const rCity = k % 4 === 0 ? 1.9 : 1.05;
+        ctx.fillStyle = k % 4 === 0 ? 'rgba(255, 210, 130, 0.85)' : 'rgba(255, 192, 98, 0.52)';
         ctx.beginPath();
-        ctx.arc(cxCity, cyCity, k % 3 === 0 ? 1.8 : 1.1, 0, Math.PI * 2);
+        ctx.arc(cxCity, cyCity, rCity, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
 
-      // 地球晨昏弧线高亮细边
-      ctx.strokeStyle = 'rgba(165, 218, 255, 0.68)';
-      ctx.lineWidth = 2;
+      // 地球双层瑞利大气薄辉边缘
+      ctx.strokeStyle = 'rgba(110, 190, 255, 0.28)';
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.arc(earthCx, earthCy, earthR + 2, Math.PI * 1.18, Math.PI * 1.82);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(185, 228, 255, 0.76)';
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.arc(earthCx, earthCy, earthR, Math.PI * 1.2, Math.PI * 1.8);
       ctx.stroke();
@@ -276,8 +289,8 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           >
             {starlinkEasterEgg
               ? lang === 'zh'
-                ? '★ 已触发晨昏线星链列车彩蛋 · 2D 航天工程模拟'
-                : '★ Constellation Train Easter Egg Active'
+                ? '已触发晨昏线星链列车彩蛋 · 2D 航天工程模拟'
+                : 'Constellation Train Easter Egg Active'
               : lang === 'zh'
                 ? '蓝图扁平写实 · 2D 轨道力学与太阳系探索模拟'
                 : 'Blueprint Flat-Realism · 2D Orbital Mechanics & Solar System Sim'}

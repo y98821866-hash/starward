@@ -700,7 +700,6 @@ export const STRUCT_AERO_DEC_PARTS: PartDefinition[] = [
     techNodeId: 'docking',
     capabilities: {
       isDockingPort: true,
-      dockingTier: 'S',
       decoupleForceKN: 4,
     },
     resolve: (v) => {

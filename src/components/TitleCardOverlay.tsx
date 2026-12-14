@@ -243,8 +243,16 @@ const CenterCinematicCard: React.FC<{
         {lang === 'zh' ? event.categoryTextZh : event.categoryTextEn}
       </div>
 
-      {/* ② 主标题 + 首次发现金色印章 */}
-      <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
+      {/* ② 主标题 + 首次发现金色印章（含 maxWidth 安全区保护防止印章越界） */}
+      <div
+        style={{
+          position: 'relative',
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          maxWidth: 'calc(100vw - 180px)',
+        }}
+      >
         <div
           style={{
             opacity: titleIn,
@@ -252,12 +260,15 @@ const CenterCinematicCard: React.FC<{
             filter: titleBlurPx > 0.08 ? `blur(${titleBlurPx.toFixed(2)}px)` : 'none',
             fontFamily: 'var(--font-serif-zh)',
             fontWeight: 700,
-            fontSize: Math.round(baseTitlePx * fontScale),
+            fontSize: `min(${Math.round(baseTitlePx * fontScale)}px, 5.2vw)`,
             letterSpacing: `${titleLetterSpacingEm.toFixed(3)}em`,
-            paddingLeft: `${titleLetterSpacingEm.toFixed(3)}em`, // 补偿字距使视觉严格居中
+            paddingLeft: `${titleLetterSpacingEm.toFixed(3)}em`,
             color: '#F5F1E6',
             lineHeight: 1.18,
             textShadow: '0 2px 16px rgba(0, 0, 0, 0.65), 0 0 3px rgba(0, 0, 0, 0.88)',
+            textAlign: 'center',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
             whiteSpace: 'nowrap',
           }}
         >
@@ -270,7 +281,7 @@ const CenterCinematicCard: React.FC<{
             className="sw-discovery-stamp"
             style={{
               position: 'absolute',
-              right: -72,
+              right: -68,
               top: -8,
               width: 56,
               height: 56,
@@ -282,15 +293,18 @@ const CenterCinematicCard: React.FC<{
               flexDirection: 'column',
               alignItems: 'center',
               justifyContent: 'center',
+              gap: 2,
               color: UI_COLORS.milestoneGold,
               fontSize: 11,
               fontWeight: 700,
               letterSpacing: '0.06em',
-              lineHeight: 1.15,
+              lineHeight: 1.1,
             }}
           >
             <span>{lang === 'zh' ? '新发现' : 'NEW'}</span>
-            <span style={{ fontSize: 9, opacity: 0.85 }}>★</span>
+            <svg width="10" height="10" viewBox="0 0 24 24" fill={UI_COLORS.milestoneGold}>
+              <path d="M12 2.5l2.8 5.8 6.4.9-4.6 4.5 1.1 6.4L12 17l-5.7 3.1 1.1-6.4-4.6-4.5 6.4-.9L12 2.5Z" />
+            </svg>
           </div>
         )}
       </div>

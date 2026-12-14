@@ -499,7 +499,11 @@ export type ActionIconName =
   | 'ipadRotate'
   | 'shareIos'
   | 'hangar'
-  | 'teleport';
+  | 'teleport'
+  | 'star'
+  | 'bolt'
+  | 'link'
+  | 'copy';
 
 /** 通用工具栏与系统操作原创 SVG 图标（24px 网格，1.75px 线宽） */
 export const ActionIcon: React.FC<{ name: ActionIconName; size?: number; color?: string }> = ({
@@ -612,6 +616,40 @@ export const ActionIcon: React.FC<{ name: ActionIconName; size?: number; color?:
       {name === 'shareIos' && <path d="M12 3v11M8.5 6.5L12 3l3.5 3.5M6 11v8a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-8" stroke={color} strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" />}
       {name === 'hangar' && <path d="M3 19V11c0-4 4-7 9-7s9 3 9 7v8H3Zm4 0v-6h10v6" stroke={color} strokeWidth={sw} strokeLinejoin="round" />}
       {name === 'teleport' && <path d="M12 3v3m0 12v3M3 12h3m12 0h3m-3.5-5.5l-2 2m-7 7l-2 2m0-11l2 2m7 7l2 2" stroke={color} strokeWidth={sw} strokeLinecap="round" />}
+      {name === 'star' && (
+        <path
+          d="M12 3.5l2.5 5.2 5.7.8-4.1 4 1 5.7L12 16.5l-5.1 2.7 1-5.7-4.1-4 5.7-.8L12 3.5Z"
+          fill={color}
+          fillOpacity="0.24"
+          stroke={color}
+          strokeWidth={sw}
+          strokeLinejoin="round"
+        />
+      )}
+      {name === 'bolt' && (
+        <path
+          d="M13.5 3L6.5 13h5.2l-1.2 8 7-10h-5.2L13.5 3Z"
+          fill={color}
+          fillOpacity="0.28"
+          stroke={color}
+          strokeWidth={sw}
+          strokeLinejoin="round"
+        />
+      )}
+      {name === 'link' && (
+        <path
+          d="M10 14a4.5 4.5 0 0 0 6.4 0l2.8-2.8a4.5 4.5 0 0 0-6.4-6.4L11.2 6.4M14 10a4.5 4.5 0 0 0-6.4 0l-2.8 2.8a4.5 4.5 0 0 0 6.4 6.4l1.6-1.6"
+          stroke={color}
+          strokeWidth={sw}
+          strokeLinecap="round"
+        />
+      )}
+      {name === 'copy' && (
+        <>
+          <rect x="9" y="9" width="11" height="11" rx="2" stroke={color} strokeWidth={sw} />
+          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" stroke={color} strokeWidth={sw} />
+        </>
+      )}
     </svg>
   );
 };

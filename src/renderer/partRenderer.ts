@@ -41,6 +41,8 @@ export interface PartRenderDynamicState {
   sunAngleLocalRad?: number;
   timeSec?: number;
   broken?: boolean;
+  groundDistanceM?: number;
+  hasInterstageShroud?: boolean;
 }
 
 function smoothBand(val: number, low: number, high: number): number {
@@ -103,7 +105,17 @@ export function renderResolvedPart(
   const timeSec = dyn.timeSec ?? 0;
   const deployP = dyn.deployProgress ?? 0;
 
-  for (const mod of geo.drawModules) {
+  // 发射夹钳（DEC-09）自动向下延伸红白钢桁架接地立柱（置于夹钳主体下层，彻底消除半空悬浮）
+  if (def.capabilities.isLaunchClamp && dyn.groundDistanceM && dyn.groundDistanceM > 0.5) {
+    drawLaunchClampGroundTower(ctx, geo, dyn.groundDistanceM, onePx);
+  }
+
+  for (let mIdx = 0; mIdx < geo.drawModules.length; mIdx++) {
+    // CRW-06 充气展开时由动态膨胀几何完整接管绘制；AER-04 展开时跳过静态贴壁翼板仅保留第 0 个铰链支座
+    if (def.id === 'CRW-06' && deployP > 0.02) continue;
+    if (def.id === 'AER-04' && deployP > 0.02 && mIdx > 0) continue;
+
+    const mod = geo.drawModules[mIdx];
     drawSingleModule(ctx, mod, {
       def,
       variant,
@@ -120,6 +132,36 @@ export function renderResolvedPart(
       timeSec,
       dyn,
     });
+  }
+
+  // 11 款（13 项 ID）可展开功能零件程序化动态展开几何绘制
+  if (deployP > 0.01) {
+    drawProceduralDeployableAnimation(ctx, {
+      def,
+      variant,
+      geo,
+      pxPerMeter,
+      onePx,
+      bleed,
+      mirrored,
+      mx,
+      microAlpha,
+      mediumAlpha,
+      basicAlpha,
+      deployP,
+      timeSec,
+      dyn,
+    });
+  }
+
+  // 发动机外围自动套绘铝白色圆柱级间整流护罩（带纵向蛤壳拼缝与顶底标准接口环）
+  if (geo.engine && dyn.hasInterstageShroud) {
+    drawEngineInterstageShroud(ctx, variant, geo, pxPerMeter, onePx, mediumAlpha);
+  }
+
+  // 聚光灯 / 泛光照明灯光锥（UTL-01 / UTL-02 等带 spotlightRangeM 零件开启灯光时）
+  if (dyn.lightsOn && def.capabilities.spotlightRangeM) {
+    drawSpotlightBeamCone(ctx, def, variant, geo, mirrored, mx);
   }
 
   // 程序化整流罩外壳绘制（DEC-04 / DEC-05）
@@ -274,6 +316,656 @@ export function renderResolvedPart(
   }
 
   ctx.restore();
+}
+
+/** 发射夹钳（DEC-09）从底座向下延伸至地面的红白相间重型钢桁架立柱 */
+function drawLaunchClampGroundTower(
+  ctx: CanvasRenderingContext2D,
+  geo: ResolvedPartGeometry,
+  groundDistanceM: number,
+  onePx: number
+): void {
+  const yTop = -geo.height / 2;
+  const extLen = Math.max(0.5, groundDistanceM);
+  const yBottom = yTop - extLen;
+  const colW = 0.56;
+  const xl = -colW / 2;
+  const xr = colW / 2;
+  const bayH = 0.9;
+  const bays = Math.max(1, Math.ceil(extLen / bayH));
+  const stepH = extLen / bays;
+  const strutW = Math.max(onePx * 1.6, 0.055);
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  for (let i = 0; i < bays; i++) {
+    const y0 = yTop - (i + 1) * stepH;
+    const y1 = yTop - i * stepH;
+    const isRed = i % 2 === 0;
+    ctx.strokeStyle = isRed
+      ? MATERIAL_PALETTES.brandRed.base
+      : MATERIAL_PALETTES.thermalWhite.base;
+    ctx.lineWidth = strutW;
+    ctx.beginPath();
+    ctx.moveTo(xl + strutW * 0.5, y0);
+    ctx.lineTo(xl + strutW * 0.5, y1);
+    ctx.moveTo(xr - strutW * 0.5, y0);
+    ctx.lineTo(xr - strutW * 0.5, y1);
+    ctx.moveTo(xl, y0);
+    ctx.lineTo(xr, y0);
+    ctx.moveTo(xl, y0);
+    ctx.lineTo(xr, y1);
+    ctx.moveTo(xr, y0);
+    ctx.lineTo(xl, y1);
+    ctx.stroke();
+  }
+
+  // 底部地面锚固钢基座法兰
+  ctx.fillStyle = MATERIAL_PALETTES.decouplerGray.base;
+  ctx.fillRect(-colW * 0.72, yBottom - 0.14, colW * 1.44, 0.16);
+  ctx.restore();
+}
+
+/** 发动机外围自动套绘与顶底接口等宽的铝白色圆柱级间整流护罩（带纵向拼缝与接口环） */
+function drawEngineInterstageShroud(
+  ctx: CanvasRenderingContext2D,
+  variant: PartVariantConfig,
+  geo: ResolvedPartGeometry,
+  pxPerMeter: number,
+  onePx: number,
+  mediumAlpha: number
+): void {
+  const stackNode = geo.nodes.find((n) => n.type === 'stack');
+  const D = stackNode?.diameter || SIZE_TIERS[variant.tier]?.diameter || geo.width;
+  const hh = geo.height / 2;
+  const ringH = Math.min(geo.height * 0.16, SIZE_TIERS[variant.tier]?.ringHeight || 0.1);
+  const xl = -D / 2;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(xl, -hh, D, geo.height);
+  ctx.fillStyle = createCylinderFiveBandGradient(ctx, xl, D, 'thermalWhite');
+  ctx.fill();
+
+  if (mediumAlpha > 0.08) {
+    // 纵向蛤壳分离拼缝与横向加强筋环
+    ctx.strokeStyle = `rgba(62, 72, 86, ${0.48 * mediumAlpha})`;
+    ctx.lineWidth = onePx;
+    ctx.beginPath();
+    ctx.moveTo(0, -hh + ringH);
+    ctx.lineTo(0, hh - ringH);
+    ctx.moveTo(-D * 0.28, -hh + ringH);
+    ctx.lineTo(-D * 0.28, hh - ringH);
+    ctx.moveTo(D * 0.28, -hh + ringH);
+    ctx.lineTo(D * 0.28, hh - ringH);
+    if (geo.height > 1.2) {
+      ctx.moveTo(xl, 0);
+      ctx.lineTo(xl + D, 0);
+    }
+    ctx.stroke();
+  }
+
+  drawInterfaceRing(ctx, 0, hh - ringH / 2, ringH, D, pxPerMeter);
+  drawInterfaceRing(ctx, 0, -hh + ringH / 2, ringH, D, pxPerMeter);
+  strokePartContourAndRimLight(ctx, [D / 2, hh], [D / 2, -hh], 'thermalWhite', pxPerMeter);
+  ctx.restore();
+}
+
+/** 聚光灯 / 广角泛光灯 / 航行灯开启时的柔和半透明光锥（UTL-01 / UTL-02） */
+function drawSpotlightBeamCone(
+  ctx: CanvasRenderingContext2D,
+  def: PartDefinition,
+  variant: PartVariantConfig,
+  geo: ResolvedPartGeometry,
+  mirrored: boolean,
+  mx: (x: number) => number
+): void {
+  const rangeM = def.capabilities.spotlightRangeM ?? 0;
+  if (rangeM <= 0) return;
+
+  const dir = mirrored ? -1 : 1;
+  const rgbMap: Record<string, string> = {
+    white: '238, 247, 255',
+    warm: '255, 222, 162',
+    red: '255, 92, 96',
+    green: '84, 232, 140',
+  };
+  const rgb = rgbMap[variant.lightColor ?? (def.id === 'UTL-02' ? 'warm' : 'white')] ?? rgbMap.warm;
+
+  // UTL-03 航行频闪信标灯仅在射程较短时绘制柔和全向光晕，UTL-01 / UTL-02 绘制定向照明光锥
+  if (rangeM < 20) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const lx = mx(geo.width * 0.25);
+    const rg = ctx.createRadialGradient(lx, 0, 0.02, lx, 0, 0.85);
+    rg.addColorStop(0, `rgba(${rgb}, 0.35)`);
+    rg.addColorStop(1, `rgba(${rgb}, 0)`);
+    ctx.fillStyle = rg;
+    ctx.beginPath();
+    ctx.arc(lx, 0, 0.85, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+
+  const isFlood = def.id === 'UTL-02' || rangeM <= 80;
+  const visualLen = isFlood ? Math.min(11, rangeM * 0.16) : Math.min(18, rangeM * 0.15);
+  const spreadHalf = isFlood ? visualLen * 0.58 : visualLen * 0.24;
+  // UTL-01 着陆聚光灯斜向下投射照亮着陆地表；UTL-02 广角泛光灯向外侧宽幅照明
+  const aimAngle = isFlood ? -0.22 : -1.05;
+
+  const originX = mx(geo.width * 0.32);
+  const originY = -geo.height * 0.08;
+  const ca = Math.cos(aimAngle);
+  const sa = Math.sin(aimAngle);
+  const dirX = dir * ca;
+  const dirY = sa;
+  const perpX = -dirY;
+  const perpY = dirX;
+
+  const endCenterX = originX + dirX * visualLen;
+  const endCenterY = originY + dirY * visualLen;
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const grad = ctx.createLinearGradient(originX, originY, endCenterX, endCenterY);
+  grad.addColorStop(0, `rgba(${rgb}, 0.42)`);
+  grad.addColorStop(0.35, `rgba(${rgb}, 0.20)`);
+  grad.addColorStop(1, `rgba(${rgb}, 0.0)`);
+
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.moveTo(originX - perpX * 0.06, originY - perpY * 0.06);
+  ctx.lineTo(endCenterX - perpX * spreadHalf, endCenterY - perpY * spreadHalf);
+  ctx.lineTo(endCenterX + perpX * spreadHalf, endCenterY + perpY * spreadHalf);
+  ctx.lineTo(originX + perpX * 0.06, originY + perpY * 0.06);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+/** 根据 deployProgress (0 -> 1) 为 11 款可展开功能零件绘制生动的程序化展开几何动画 */
+function drawProceduralDeployableAnimation(
+  ctx: CanvasRenderingContext2D,
+  env: ModuleDrawEnv
+): void {
+  const { def, geo, pxPerMeter, onePx, mirrored, mx, mediumAlpha, deployP, timeSec, dyn } = env;
+  const dir = mirrored ? -1 : 1;
+
+  switch (def.id) {
+    case 'CRW-06': {
+      // 充气居住舱：随 deployP 从高 2.0m×宽 2.5m 轴向伸长至 3.4m，并向两侧鼓出至 3.75m 白色凯夫拉分段气囊环
+      const dEnd = SIZE_TIERS.M.diameter; // 2.5m
+      const rH = SIZE_TIERS.M.ringHeight;
+      const curH = 2.0 + 1.4 * deployP;
+      const hh = curH / 2;
+      const capH = 0.32;
+      const bagBot = -hh + capH;
+      const bagTop = hh - capH;
+      const bagH = bagTop - bagBot;
+      const maxBulgeW = 2.4 + 1.35 * deployP; // 2.4 -> 3.75m
+      const lobes = 5;
+      const lobeH = bagH / lobes;
+
+      ctx.save();
+      // 5 节鼓出凯夫拉气囊环（保持左上五段圆柱光照）
+      for (let i = 0; i < lobes; i++) {
+        const y0 = bagBot + i * lobeH;
+        const y1 = y0 + lobeH;
+        const ym = (y0 + y1) / 2;
+        const uCenter = Math.abs(((i + 0.5) / lobes) * 2 - 1); // 0 在中间，1 在两端
+        const envFactor = 1 - 0.18 * uCenter * uCenter;
+        const wEdge = dEnd * 0.96 + (maxBulgeW - dEnd * 0.96) * envFactor * 0.82;
+        const wPeak = dEnd * 0.96 + (maxBulgeW - dEnd * 0.96) * envFactor;
+
+        ctx.beginPath();
+        ctx.moveTo(-wEdge / 2, y0 - onePx * 0.5);
+        ctx.quadraticCurveTo(-wPeak / 2, ym, -wEdge / 2, y1 + onePx * 0.5);
+        ctx.lineTo(wEdge / 2, y1 + onePx * 0.5);
+        ctx.quadraticCurveTo(wPeak / 2, ym, wEdge / 2, y0 - onePx * 0.5);
+        ctx.closePath();
+        ctx.fillStyle = createCylinderFiveBandGradient(ctx, -wPeak / 2, wPeak, 'chuteWhite');
+        ctx.fill();
+
+        if (i > 0 && mediumAlpha > 0.08) {
+          // 芳纶约束环带
+          ctx.fillStyle = `rgba(182, 152, 92, ${0.65 * mediumAlpha})`;
+          ctx.fillRect(-wEdge / 2, y0 - 0.025, wEdge, 0.05);
+        }
+      }
+
+      // 上下刚性铝合金端盖与 M 档接口环
+      ctx.fillStyle = createCylinderFiveBandGradient(ctx, -dEnd / 2, dEnd, 'aluminum');
+      ctx.fillRect(-dEnd / 2, -hh, dEnd, capH);
+      ctx.fillRect(-dEnd / 2, hh - capH, dEnd, capH);
+      drawInterfaceRing(ctx, 0, hh - rH / 2, rH, dEnd, pxPerMeter);
+      drawInterfaceRing(ctx, 0, -hh + rH / 2, rH, dEnd, pxPerMeter);
+
+      // 两侧圆形防微陨石舷窗
+      const winSpread = 0.45 + 0.36 * deployP;
+      const nightLit = Boolean(dyn.isNightOrShadow || dyn.lightsOn);
+      for (const wx of [-winSpread, winSpread]) {
+        ctx.fillStyle = nightLit ? '#FFD58A' : '#1A2B3F';
+        ctx.beginPath();
+        ctx.arc(wx, 0, 0.12 + 0.03 * deployP, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = MATERIAL_PALETTES.aluminum.base;
+        ctx.lineWidth = Math.max(onePx, 0.03);
+        ctx.stroke();
+      }
+      ctx.restore();
+      break;
+    }
+
+    case 'RES-08':
+    case 'RES-09': {
+      // 折叠主动散热器：向侧面伸出多节银灰/暗红微光散热翼板
+      const isMega = def.id === 'RES-09';
+      const panels = isMega ? 5 : 3;
+      const fullSpan = isMega ? 6.8 : 2.55;
+      const wingH = isMega ? 1.46 : 0.82;
+      const startX = mx(geo.width / 2);
+      const segW = (fullSpan / panels) * deployP;
+      const heatGlow = Math.max(0.22, Math.min(1, (dyn.tempRatio ?? 0.25) * 1.6));
+
+      ctx.save();
+      for (let i = 0; i < panels; i++) {
+        const x0 = dir > 0 ? startX + i * segW : startX - (i + 1) * segW;
+        const w = Math.max(0.02, segW - 0.025);
+        const yb = -wingH / 2;
+
+        ctx.fillStyle = isMega ? '#ADB4BE' : '#D9DFE7';
+        ctx.fillRect(x0, yb, w, wingH);
+
+        // 暗红微光氨/钾热管辐射辉光带
+        const glowColor = lerpHexColor('#5C1810', '#FF5828', heatGlow);
+        ctx.fillStyle = hexToRgba(glowColor, 0.22 + 0.35 * heatGlow);
+        ctx.fillRect(x0 + w * 0.06, yb + wingH * 0.08, w * 0.88, wingH * 0.84);
+
+        if (mediumAlpha > 0.1 && w > 0.12) {
+          ctx.strokeStyle = `rgba(55, 62, 74, ${0.45 * mediumAlpha})`;
+          ctx.lineWidth = onePx;
+          ctx.strokeRect(x0, yb, w, wingH);
+          const channels = isMega ? 6 : 4;
+          for (let c = 1; c < channels; c++) {
+            const cy = yb + (c / channels) * wingH;
+            ctx.beginPath();
+            ctx.moveTo(x0, cy);
+            ctx.lineTo(x0 + w, cy);
+            ctx.stroke();
+          }
+        }
+      }
+      ctx.restore();
+      break;
+    }
+
+    case 'RES-01':
+    case 'RES-02': {
+      // 采矿钻机：向下伸出碳化钨螺旋钻杆与旋转螺旋刃
+      const isHeavy = def.id === 'RES-02';
+      const shaftW = isHeavy ? 0.20 : 0.11;
+      const yStart = -geo.height / 2 + 0.05;
+      const ext = (isHeavy ? 1.85 : 1.05) * deployP;
+      const yTip = yStart - ext;
+
+      ctx.save();
+      ctx.fillStyle = createCylinderFiveBandGradient(ctx, -shaftW / 2, shaftW, 'stainless');
+      ctx.fillRect(-shaftW / 2, yTip + shaftW * 0.7, shaftW, Math.max(0.02, ext - shaftW * 0.7));
+
+      // 旋转螺旋钻刃斜纹
+      const pitch = isHeavy ? 0.22 : 0.14;
+      const phase = ((timeSec * 2.4) % 1) * pitch;
+      ctx.strokeStyle = MATERIAL_PALETTES.carbonBlack.base;
+      ctx.lineWidth = Math.max(onePx * 1.5, shaftW * 0.22);
+      ctx.beginPath();
+      for (let y = yTip + shaftW + phase; y < yStart - 0.06; y += pitch) {
+        ctx.moveTo(-shaftW * 0.56, y - pitch * 0.35);
+        ctx.lineTo(shaftW * 0.56, y + pitch * 0.35);
+      }
+      ctx.stroke();
+
+      // 金刚石锥形钻头尖端
+      ctx.fillStyle = MATERIAL_PALETTES.titaniumGrid.dark;
+      ctx.beginPath();
+      ctx.moveTo(-shaftW * 0.58, yTip + shaftW * 0.75);
+      ctx.lineTo(shaftW * 0.58, yTip + shaftW * 0.75);
+      ctx.lineTo(0, yTip);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      break;
+    }
+
+    case 'UTL-05': {
+      // 电动伸缩登舱梯：从收纳盒底部向下抽出多节铝合金横档梯架
+      const maxLen = 4.2 * deployP;
+      const yTop = -geo.height / 2 + 0.04;
+      const yBot = yTop - maxLen;
+      const railHalfW = 0.085;
+
+      ctx.save();
+      ctx.strokeStyle = MATERIAL_PALETTES.aluminum.highlight;
+      ctx.lineWidth = Math.max(onePx * 1.6, 0.026);
+      ctx.beginPath();
+      ctx.moveTo(-railHalfW, yTop);
+      ctx.lineTo(-railHalfW, yBot);
+      ctx.moveTo(railHalfW, yTop);
+      ctx.lineTo(railHalfW, yBot);
+      ctx.stroke();
+
+      // 金属防滑横档
+      ctx.strokeStyle = MATERIAL_PALETTES.stainless.base;
+      ctx.lineWidth = Math.max(onePx * 1.3, 0.02);
+      const rungStep = 0.28;
+      ctx.beginPath();
+      for (let ry = yTop - 0.22; ry >= yBot + 0.05; ry -= rungStep) {
+        ctx.moveTo(-railHalfW, ry);
+        ctx.lineTo(railHalfW, ry);
+      }
+      ctx.stroke();
+      ctx.restore();
+      break;
+    }
+
+    case 'SCI-08': {
+      // 折叠磁力计伸杆：向外侧伸出细长交叉桁架长杆与末端金色磁通门探头
+      const boomLen = 4.1 * deployP;
+      const baseX = mx(geo.width * 0.35);
+      const baseY = 0.06;
+      const tipX = baseX + dir * boomLen;
+      const halfH = 0.075;
+      const bays = Math.max(2, Math.round(boomLen / 0.38));
+      const bayW = (dir * boomLen) / bays;
+
+      ctx.save();
+      ctx.strokeStyle = MATERIAL_PALETTES.aluminum.highlight;
+      ctx.lineWidth = Math.max(onePx * 1.3, 0.022);
+      ctx.beginPath();
+      ctx.moveTo(baseX, baseY - halfH);
+      ctx.lineTo(tipX, baseY - halfH * 0.65);
+      ctx.moveTo(baseX, baseY + halfH);
+      ctx.lineTo(tipX, baseY + halfH * 0.65);
+      for (let i = 0; i < bays; i++) {
+        const x0 = baseX + i * bayW;
+        const x1 = x0 + bayW;
+        ctx.moveTo(x0, baseY - halfH * 0.85);
+        ctx.lineTo(x1, baseY + halfH * 0.85);
+        ctx.moveTo(x0, baseY + halfH * 0.85);
+        ctx.lineTo(x1, baseY - halfH * 0.85);
+      }
+      ctx.stroke();
+
+      // 末端镀金磁通门氦光泵双探头
+      const sensorR = 0.085;
+      ctx.fillStyle = createSphereRadialGradient(ctx, tipX, baseY, sensorR, 'goldFoil', true);
+      ctx.beginPath();
+      ctx.arc(tipX, baseY, sensorR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      break;
+    }
+
+    case 'SCI-13': {
+      // 三关节采样机械臂：向外展开三段铰接臂杆、伺服转轴与末端岩芯采样铲
+      const sx = mx(0.02);
+      const sy = 0.24;
+      const elbowX = sx + dir * (0.1 + 0.56 * deployP);
+      const elbowY = sy + 0.16 * deployP;
+      const wristX = elbowX + dir * (0.04 + 0.52 * deployP);
+      const wristY = elbowY - (0.25 + 0.52 * deployP);
+      const scoopX = wristX + dir * (0.04 + 0.24 * deployP);
+      const scoopY = wristY - 0.22 * deployP;
+
+      ctx.save();
+      ctx.strokeStyle = MATERIAL_PALETTES.thermalWhite.base;
+      ctx.lineWidth = Math.max(onePx * 2.2, 0.065);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(elbowX, elbowY);
+      ctx.lineTo(wristX, wristY);
+      ctx.lineTo(scoopX, scoopY);
+      ctx.stroke();
+
+      // 三处伺服关节圆盘
+      ctx.fillStyle = MATERIAL_PALETTES.decouplerGray.base;
+      for (const [jx, jy] of [
+        [sx, sy],
+        [elbowX, elbowY],
+        [wristX, wristY],
+      ]) {
+        ctx.beginPath();
+        ctx.arc(jx, jy, 0.055, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // 末端采样铲斗与微钻尖
+      ctx.fillStyle = MATERIAL_PALETTES.titaniumGrid.base;
+      ctx.beginPath();
+      ctx.moveTo(scoopX, scoopY + 0.07);
+      ctx.lineTo(scoopX + dir * 0.2, scoopY - 0.02);
+      ctx.lineTo(scoopX + dir * 0.08, scoopY - 0.12);
+      ctx.lineTo(scoopX - dir * 0.04, scoopY - 0.06);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      break;
+    }
+
+    case 'AER-04': {
+      // 折叠钛合金栅格翼：从贴壁竖直向下位置绕顶部铰链向外侧翻折 90° 展开蜂窝网格翼面
+      const h = geo.height;
+      const finLen = h * 0.88;
+      const finThick = geo.width * 0.55;
+      const hingeX = mx(0.02);
+      const hingeY = h * 0.34;
+      // deployP=0 时贴壁朝下 (angle=0)，deployP=1 时向外侧水平翻起 90° (dir * PI/2)
+      const swingRad = dir * (Math.PI / 2) * deployP;
+
+      ctx.save();
+      ctx.translate(hingeX, hingeY);
+      ctx.rotate(swingRad);
+
+      // 钛灰栅格翼外框
+      ctx.fillStyle = hexToRgba(MATERIAL_PALETTES.titaniumGrid.dark, 0.35);
+      ctx.fillRect(-finThick / 2, -finLen, finThick, finLen);
+      ctx.strokeStyle = MATERIAL_PALETTES.titaniumGrid.highlight;
+      ctx.lineWidth = Math.max(onePx * 1.8, 0.035);
+      ctx.strokeRect(-finThick / 2, -finLen, finThick, finLen);
+
+      // 蜂窝斜交激波网格格栅
+      const cells = h > 1.0 ? 6 : 4;
+      const cellH = finLen / cells;
+      ctx.strokeStyle = MATERIAL_PALETTES.titaniumGrid.base;
+      ctx.lineWidth = Math.max(onePx * 1.1, 0.02);
+      ctx.beginPath();
+      for (let i = 0; i < cells; i++) {
+        const y0 = -i * cellH;
+        const y1 = y0 - cellH;
+        ctx.moveTo(-finThick / 2, y0);
+        ctx.lineTo(finThick / 2, y1);
+        ctx.moveTo(finThick / 2, y0);
+        ctx.lineTo(-finThick / 2, y1);
+      }
+      ctx.stroke();
+      ctx.restore();
+      break;
+    }
+
+    case 'AER-11': {
+      // 液压气动减速板：向外翻起 70° 橙黑阻力板与银色液压撑杆
+      const hingeX = mx(geo.width * 0.35);
+      const hingeY = geo.height * 0.42;
+      const panelLen = geo.height * 0.92;
+      const panelThick = 0.085;
+      const swingRad = dir * ((70 * Math.PI) / 180) * deployP;
+
+      // 计算撑杆在障板中部的铰接点
+      const attachDist = panelLen * 0.48;
+      const sinA = Math.sin(swingRad);
+      const cosA = Math.cos(swingRad);
+      const strutEndX = hingeX + sinA * attachDist;
+      const strutEndY = hingeY - cosA * attachDist;
+
+      ctx.save();
+      // 银色液压作动撑杆
+      ctx.strokeStyle = MATERIAL_PALETTES.stainless.highlight;
+      ctx.lineWidth = Math.max(onePx * 2, 0.045);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(mx(0.02), -geo.height * 0.12);
+      ctx.lineTo(strutEndX, strutEndY);
+      ctx.stroke();
+
+      // 翻起的 70° 橙黑减速板
+      ctx.translate(hingeX, hingeY);
+      ctx.rotate(swingRad);
+      ctx.fillStyle = '#FF7A1A';
+      ctx.fillRect(-panelThick / 2, -panelLen, panelThick, panelLen);
+      ctx.fillStyle = MATERIAL_PALETTES.heatTile.base;
+      ctx.fillRect(-panelThick * 0.25, -panelLen * 0.92, panelThick * 0.5, panelLen * 0.84);
+      ctx.restore();
+      break;
+    }
+
+    case 'DEC-07': {
+      // 展开式侧向对接口：翻开上下气动保护舱盖，向外顶出伸缩金属对接环
+      const outerX = mx(geo.width / 2);
+      const neckExt = 0.34 * deployP;
+      const collarW = 0.92;
+      const doorOpen = 0.26 * deployP;
+
+      ctx.save();
+      // 内部深色对接舱槽
+      ctx.fillStyle = MATERIAL_PALETTES.nozzleInner.dark;
+      const slotW = 0.14;
+      ctx.fillRect(dir > 0 ? outerX - slotW : outerX, -0.52, slotW, 1.04);
+
+      // 上下掀开的防热保护舱盖
+      ctx.strokeStyle = MATERIAL_PALETTES.thermalWhite.highlight;
+      ctx.lineWidth = Math.max(onePx * 2.2, 0.06);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(outerX, 0.54);
+      ctx.lineTo(outerX + dir * doorOpen, 0.54 + doorOpen * 0.85);
+      ctx.moveTo(outerX, -0.54);
+      ctx.lineTo(outerX + dir * doorOpen, -0.54 - doorOpen * 0.85);
+      ctx.stroke();
+
+      // 伸出的波纹金属对接颈与 S 档导向对接环端面
+      const neckX = dir > 0 ? outerX : outerX - neckExt;
+      ctx.fillStyle = MATERIAL_PALETTES.decouplerGray.base;
+      ctx.fillRect(neckX, -collarW * 0.42, neckExt, collarW * 0.84);
+
+      const ringThick = 0.09;
+      const ringX = dir > 0 ? outerX + neckExt - ringThick * 0.3 : outerX - neckExt - ringThick * 0.7;
+      ctx.fillStyle = MATERIAL_PALETTES.aluminum.highlight;
+      ctx.fillRect(ringX, -collarW * 0.5, ringThick, collarW);
+      ctx.restore();
+      break;
+    }
+
+    case 'DEC-08': {
+      // 天钩抓取臂：四根机械抓爪向外张开 45°，露出中央捕获缓冲顶头
+      const spreadRad = ((45 * Math.PI) / 180) * deployP;
+      const pivotY = -0.02;
+      const clawConfigs: { px: number; sign: number; scale: number; dim: boolean }[] = [
+        { px: -0.22, sign: 1, scale: 0.82, dim: true },  // 内层左爪
+        { px: 0.22, sign: -1, scale: 0.82, dim: true },  // 内层右爪
+        { px: -0.40, sign: 1, scale: 1.0, dim: false },  // 外层左主爪
+        { px: 0.40, sign: -1, scale: 1.0, dim: false },  // 外层右主爪
+      ];
+
+      ctx.save();
+      // 中央捕获万向球头顶杆
+      ctx.fillStyle = MATERIAL_PALETTES.goldFoil.base;
+      ctx.fillRect(-0.08, pivotY, 0.16, 0.22 + 0.18 * deployP);
+
+      for (const cfg of clawConfigs) {
+        ctx.save();
+        ctx.translate(cfg.px, pivotY);
+        ctx.rotate(cfg.sign * spreadRad);
+        const L = 0.56 * cfg.scale;
+        ctx.fillStyle = cfg.dim
+          ? MATERIAL_PALETTES.titaniumGrid.shadow
+          : MATERIAL_PALETTES.titaniumGrid.highlight;
+        ctx.beginPath();
+        ctx.moveTo(-0.06, 0);
+        ctx.lineTo(0.06, 0);
+        ctx.lineTo(cfg.sign * 0.06, L * 0.68);
+        ctx.lineTo(-cfg.sign * 0.12, L);
+        ctx.lineTo(-cfg.sign * 0.08, L * 0.55);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.restore();
+      break;
+    }
+
+    case 'STR-06':
+    case 'STR-07': {
+      // 设备舱与有效载荷货舱：双侧蚌壳舱门向两侧掀开露出深色内部腔体与桁架内壁
+      const ringH = SIZE_TIERS[env.variant.tier]?.ringHeight || 0.1;
+      const bayBot = -geo.height / 2 + ringH * 1.1;
+      const bayTop = geo.height / 2 - ringH * 1.1;
+      const bayH = Math.max(0.2, bayTop - bayBot);
+      const cavW = geo.width * 0.82 * Math.min(1, deployP * 1.25);
+
+      ctx.save();
+      // 敞开的深色设备货舱内壁与内部支撑桁架
+      ctx.fillStyle = '#18202B';
+      ctx.fillRect(-cavW / 2, bayBot, cavW, bayH);
+
+      if (mediumAlpha > 0.08) {
+        const bays = Math.max(2, Math.round(bayH / 0.65));
+        const step = bayH / bays;
+        ctx.strokeStyle = `rgba(148, 163, 184, ${0.42 * mediumAlpha})`;
+        ctx.lineWidth = Math.max(onePx, 0.025);
+        ctx.beginPath();
+        ctx.moveTo(0, bayBot);
+        ctx.lineTo(0, bayTop);
+        for (let i = 0; i < bays; i++) {
+          const y0 = bayBot + i * step;
+          const y1 = y0 + step;
+          ctx.moveTo(-cavW * 0.45, y0);
+          ctx.lineTo(cavW * 0.45, y1);
+          ctx.moveTo(cavW * 0.45, y0);
+          ctx.lineTo(-cavW * 0.45, y1);
+        }
+        ctx.stroke();
+      }
+
+      // 向左右两侧外翻掀开的双侧白色蚌壳舱门翼缘
+      const doorOut = geo.width * 0.34 * deployP;
+      const doorThick = Math.max(0.06, geo.width * 0.1);
+      ctx.fillStyle = MATERIAL_PALETTES.thermalWhite.base;
+      ctx.strokeStyle = MATERIAL_PALETTES.thermalWhite.dark;
+      ctx.lineWidth = onePx;
+
+      // 左侧外翻门
+      ctx.beginPath();
+      ctx.roundRect(-geo.width / 2 - doorOut, bayBot, doorThick + doorOut * 0.35, bayH, 0.03);
+      ctx.fill();
+      ctx.stroke();
+
+      // 右侧外翻门
+      ctx.beginPath();
+      ctx.roundRect(
+        geo.width / 2 + doorOut - (doorThick + doorOut * 0.35),
+        bayBot,
+        doorThick + doorOut * 0.35,
+        bayH,
+        0.03
+      );
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      break;
+    }
+  }
 }
 
 interface ModuleDrawEnv {
@@ -443,7 +1135,14 @@ function drawSingleModule(ctx: CanvasRenderingContext2D, mod: DrawModule, env: M
         ctx.save();
         ctx.clip();
         ctx.fillStyle = MATERIAL_PALETTES.heatTile.base;
-        ctx.fillRect(cx + D * 0.08, Math.min(mod.yBottom, mod.yTop), D * 0.5, Math.abs(h));
+        const bx0 = cx + (env.mirrored ? -D * 0.08 : D * 0.08);
+        const bx1 = cx + (env.mirrored ? -D * 0.58 : D * 0.58);
+        ctx.fillRect(
+          Math.min(bx0, bx1),
+          Math.min(mod.yBottom, mod.yTop),
+          Math.abs(bx1 - bx0),
+          Math.abs(h)
+        );
         ctx.restore();
       }
 
@@ -656,24 +1355,25 @@ function drawSingleModule(ctx: CanvasRenderingContext2D, mod: DrawModule, env: M
 
     case 'turbopump': {
       if (mediumAlpha <= 0.05) break;
-      // 07 文档 1.5 节：偏左受光侧圆角块 + 圆形涡壳（注意泵块固定在受光侧，也可跟随 mx）
-      const cx = mod.xOffset; // 固定在左侧受光侧
+      // 07 文档 1.5 节：随 mx 水平坐标镜像映射，同时保持高光偏左上不翻转主光源
+      const cx = mx(mod.xOffset);
       ctx.save();
       ctx.globalAlpha *= mediumAlpha;
       ctx.beginPath();
       ctx.roundRect(cx - mod.width / 2, mod.yCenter - mod.height / 2, mod.width, mod.height, 0.03);
       ctx.fillStyle = MATERIAL_PALETTES.aluminum.shadow;
       ctx.fill();
+      const voluteR = Math.min(mod.width, mod.height) * 0.38;
       ctx.beginPath();
-      ctx.arc(cx, mod.yCenter, Math.min(mod.width, mod.height) * 0.38, 0, Math.PI * 2);
-      ctx.fillStyle = MATERIAL_PALETTES.aluminum.highlight;
+      ctx.arc(cx, mod.yCenter, voluteR, 0, Math.PI * 2);
+      ctx.fillStyle = createSphereRadialGradient(ctx, cx, mod.yCenter, voluteR, 'aluminum', true);
       ctx.fill();
       if (mod.exhaustRight) {
         ctx.strokeStyle = MATERIAL_PALETTES.stainless.shadow;
         ctx.lineWidth = Math.max(onePx * 1.5, 0.03);
         ctx.beginPath();
-        ctx.moveTo(-cx, mod.yCenter);
-        ctx.lineTo(-cx + 0.05, mod.yCenter - mod.height * 0.75);
+        ctx.moveTo(mx(-mod.xOffset), mod.yCenter);
+        ctx.lineTo(mx(-mod.xOffset + 0.05), mod.yCenter - mod.height * 0.75);
         ctx.stroke();
       }
       ctx.restore();
@@ -689,7 +1389,11 @@ function drawSingleModule(ctx: CanvasRenderingContext2D, mod: DrawModule, env: M
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.beginPath();
-      mod.points.forEach(([px, py], i) => (i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
+      mod.points.forEach(([px, py], i) => {
+        const vx = mx(px);
+        if (i === 0) ctx.moveTo(vx, py);
+        else ctx.lineTo(vx, py);
+      });
       ctx.stroke();
       ctx.restore();
       break;
