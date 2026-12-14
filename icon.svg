@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="68%" r="75%">
+      <stop offset="0%" stop-color="#142E63" />
+      <stop offset="100%" stop-color="#0B1220" />
+    </radialGradient>
+    <linearGradient id="atmo" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6FB8FF" stop-opacity="0.88" />
+      <stop offset="100%" stop-color="#3DA5FF" stop-opacity="0.0" />
+    </linearGradient>
+    <linearGradient id="arcTrail" x1="15%" y1="88%" x2="62%" y2="48%">
+      <stop offset="0%" stop-color="#FF6A2B" stop-opacity="0.0" />
+      <stop offset="48%" stop-color="#FFB04D" stop-opacity="0.72" />
+      <stop offset="100%" stop-color="#FFF6D8" stop-opacity="0.98" />
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="224" fill="url(#bg)" />
+  <!-- Stars -->
+  <circle cx="210" cy="240" r="4" fill="#E8EEF7" opacity="0.7" />
+  <circle cx="380" cy="170" r="3" fill="#E8EEF7" opacity="0.5" />
+  <circle cx="710" cy="430" r="3.5" fill="#E8EEF7" opacity="0.6" />
+  <circle cx="165" cy="490" r="3" fill="#E8EEF7" opacity="0.45" />
+  <!-- Bright Star top-right -->
+  <g transform="translate(826, 210)">
+    <path d="M0,-28 L5,-5 L28,0 L5,5 L0,28 L-5,5 L-28,0 L-5,-5 Z" fill="#FFF6D8" />
+  </g>
+  <!-- Earth limb & atmosphere glow -->
+  <circle cx="512" cy="1480" r="760" fill="none" stroke="url(#atmo)" stroke-width="64" />
+  <circle cx="512" cy="1480" r="735" fill="#184A8C" />
+  <path d="M-40,940 Q512,680 1064,940 L1064,1060 L-40,1060 Z" fill="#0F2952" opacity="0.65" />
+  <circle cx="512" cy="1480" r="735" fill="none" stroke="#7EC8F2" stroke-width="8" opacity="0.85" />
+  <!-- Warm golden curved orbital ascent plume arc -->
+  <path
+    d="M 146 802 Q 305 588 538 476"
+    fill="none"
+    stroke="url(#arcTrail)"
+    stroke-width="34"
+    stroke-linecap="round"
+  />
+  <path
+    d="M 332 618 Q 425 532 538 476"
+    fill="none"
+    stroke="#FFF8E2"
+    stroke-width="14"
+    stroke-linecap="round"
+    opacity="0.92"
+  />
+  <!-- Rocket ascending at exact 30 deg above horizontal toward top-right (rotate 60 deg from +Y up) -->
+  <g transform="translate(612, 434) rotate(60)">
+    <!-- Rocket Body -->
+    <path d="M0,-165 C24,-115 36,-55 36,10 L36,112 L-36,112 L-36,10 C-36,-55 -24,-115 0,-165 Z" fill="#E6E9ED" />
+    <path d="M-18,-122 C-8,-146 -3,-156 0,-165 C-8,-115 -12,-55 -12,112 L-24,112 L-24,10 C-24,-50 -22,-95 -18,-122 Z" fill="#FFFFFF" opacity="0.85" />
+    <path d="M20,-90 C30,-48 36,-5 36,10 L36,112 L20,112 Z" fill="#8B95A1" opacity="0.55" />
+    <!-- Interstage ring -->
+    <rect x="-36" y="18" width="72" height="12" fill="#3A3F47" />
+    <rect x="-36" y="-42" width="72" height="8" fill="#F2A541" />
+    <!-- Fins -->
+    <path d="M-36,68 L-68,120 L-36,112 Z" fill="#C8372D" />
+    <path d="M36,68 L68,120 L36,112 Z" fill="#9E2A22" />
+    <!-- Nozzle -->
+    <path d="M-16,112 L-26,138 L26,138 L16,112 Z" fill="#B5653A" />
+    <!-- Porthole -->
+    <circle cx="0" cy="-76" r="11" fill="#1A2B3F" stroke="#B7BFC8" stroke-width="3" />
+  </g>
+</svg>
