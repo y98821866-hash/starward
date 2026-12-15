@@ -1,4 +1,4 @@
-const CACHE_NAME = 'starward-pwa-v1';
+const CACHE_NAME = 'starward-pwa-v2';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -18,15 +18,18 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// 网络优先 + 离线缓存兜底：在线永远获取最新游戏资源，iPad 断网/飞行模式亦可秒开畅玩
+// 网络优先 + 离线缓存兜底：导航请求显式绕过 HTTP 磁盘缓存确保第一时间加载最新构建；离线仅对页面导航兜底 index.html
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
 
+  const isNav = req.mode === 'navigate';
+  const netPromise = isNav ? fetch(req, { cache: 'no-cache' }) : fetch(req);
+
   event.respondWith(
-    fetch(req)
+    netPromise
       .then((res) => {
         if (res && res.status === 200 && (url.origin === self.location.origin || url.hostname.includes('fonts.'))) {
           const clone = res.clone();
@@ -34,6 +37,12 @@ self.addEventListener('fetch', (event) => {
         }
         return res;
       })
-      .catch(() => caches.match(req).then((cached) => cached || caches.match('./index.html')))
+      .catch(() =>
+        caches.match(req).then((cached) => {
+          if (cached) return cached;
+          if (isNav) return caches.match('./index.html');
+          return Response.error();
+        })
+      )
   );
 });
