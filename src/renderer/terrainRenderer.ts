@@ -1761,11 +1761,46 @@ function renderLandmarksAndEasterEggsDecor(
             const towerH = opts.launchpadLevel === 3 ? 64 : 38;
             const segs = 8;
             const sh = towerH / segs;
-            for (let i = 0; i < segs; i++) {
-              ctx.strokeStyle = i % 2 === 0 ? '#C8372D' : '#E6E9ED';
-              ctx.lineWidth = 0.7;
-              ctx.strokeRect(-16.5, -4.2 - (i + 1) * sh, 4.6, sh);
+            const tx0 = -16.5;
+            const tx1 = -11.9;
+            const yBase = -4.2;
+            // 细线桁架塔：两根立柱 + 每节横梁 + 交叉斜撑（线宽 0.12 m，不再是整块粗框）
+            ctx.strokeStyle = '#E6E9ED';
+            ctx.lineWidth = 0.14;
+            ctx.beginPath();
+            ctx.moveTo(tx0, yBase);
+            ctx.lineTo(tx0, yBase - towerH);
+            ctx.moveTo(tx1, yBase);
+            ctx.lineTo(tx1, yBase - towerH);
+            ctx.stroke();
+            ctx.lineWidth = 0.09;
+            ctx.beginPath();
+            for (let i = 0; i <= segs; i++) {
+              const y = yBase - i * sh;
+              ctx.moveTo(tx0, y);
+              ctx.lineTo(tx1, y);
             }
+            for (let i = 0; i < segs; i++) {
+              const y0 = yBase - i * sh;
+              const y1 = yBase - (i + 1) * sh;
+              if (i % 2 === 0) {
+                ctx.moveTo(tx0, y0);
+                ctx.lineTo(tx1, y1);
+              } else {
+                ctx.moveTo(tx1, y0);
+                ctx.lineTo(tx0, y1);
+              }
+            }
+            ctx.stroke();
+            // 通向火箭的脐带臂（两条细线）
+            ctx.lineWidth = 0.1;
+            ctx.beginPath();
+            const armY = yBase - sh * 5;
+            ctx.moveTo(tx1, armY);
+            ctx.lineTo(-6.5, armY);
+            ctx.moveTo(tx1, armY - 0.9);
+            ctx.lineTo(-6.5, armY - 0.9);
+            ctx.stroke();
             if (Math.floor(opts.timeSec * 2) % 2 === 0) {
               ctx.fillStyle = '#FF5A5F';
               ctx.beginPath();
