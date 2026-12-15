@@ -360,16 +360,12 @@ export function spawnVesselFromBlueprint(opts: {
 
   vessel.x = rSpawn * Math.cos(theta);
   vessel.y = rSpawn * Math.sin(theta);
+  vessel.vx = 0;
+  vessel.vy = 0;
   vessel.landedAltitudeM = rSpawn - opts.body.radiusM;
   vessel.altitudeSeaLevelM = Math.max(0, rSpawn - opts.body.radiusM);
   vessel.altitudeTerrainM = Math.max(0, rSpawn - surfaceR);
-
-  if (opts.body.rotationPeriodSec > 0) {
-    const omega = (2 * Math.PI) / opts.body.rotationPeriodSec;
-    vessel.vx = -omega * vessel.y;
-    vessel.vy = omega * vessel.x;
-    vessel.orbitalSpeedMS = Math.hypot(vessel.vx, vessel.vy);
-  }
+  vessel.orbitalSpeedMS = 0;
 
   return vessel;
 }
@@ -953,15 +949,16 @@ export function stepFlightWorld(opts: {
       );
 
       if (!hasThrustNow && !hasSrbActive) {
-        // 锁定在星球表面随星球自转（支持地面车轮行驶！）
+        // 锁定在星球地理表面（与 SFS 天体中心地理坐标系严格一致，支持地面车轮行驶，绝不注入虚假切向漂移速度！）
         let theta = v.landedAngleRad ?? Math.atan2(v.y, v.x);
+        let activeDriveSpeed = 0;
         if (isActive && opts.wheelDriveInput && Math.abs(opts.wheelDriveInput) > 0.01 && !v.brakesEnabled) {
           const hasWheel = v.parts.some((p) => opts.partCatalog[p.partId]?.capabilities.landingGear?.isDrivenWheel);
           if (hasWheel) {
-            const driveSpeed = opts.wheelDriveInput * 18; // m/s
-            theta += (driveSpeed * dt) / body.radiusM;
+            activeDriveSpeed = opts.wheelDriveInput * 18; // m/s
+            theta += (activeDriveSpeed * dt) / body.radiusM;
             v.landedAngleRad = theta;
-            v.surfaceSpeedMS = Math.abs(driveSpeed);
+            v.surfaceSpeedMS = Math.abs(activeDriveSpeed);
           }
         } else {
           v.surfaceSpeedMS = 0;
@@ -979,14 +976,8 @@ export function stepFlightWorld(opts: {
         const r = body.radiusM + surfAlt + radialClearanceM + 0.03;
         v.x = r * Math.cos(theta);
         v.y = r * Math.sin(theta);
-        if (body.rotationPeriodSec > 0) {
-          const omega = (2 * Math.PI) / body.rotationPeriodSec;
-          v.vx = -omega * v.y;
-          v.vy = omega * v.x;
-        } else {
-          v.vx = 0;
-          v.vy = 0;
-        }
+        v.vx = -Math.sin(theta) * activeDriveSpeed;
+        v.vy = Math.cos(theta) * activeDriveSpeed;
         v.altitudeSeaLevelM = r - body.radiusM;
         v.altitudeTerrainM = Math.max(0, r - (body.radiusM + surfAlt));
         v.verticalSpeedMS = 0;
@@ -1618,14 +1609,9 @@ function stepRigidBodySubstep(opts: {
 
   const atmo = sampleAtmosphere(body, Math.max(0, altSea));
 
-  // 大气随星球共转速度
-  let atmoVx = 0;
-  let atmoVy = 0;
-  if (body.rotationPeriodSec > 0) {
-    const omega = (2 * Math.PI) / body.rotationPeriodSec;
-    atmoVx = -omega * v.y;
-    atmoVy = omega * v.x;
-  }
+  // 大气在天体地理参考系中静止（与地形、发射台及地标保持 100% 同步，消除起飞瞬间切向横移与横风拉扯）
+  const atmoVx = 0;
+  const atmoVy = 0;
   const relVx = v.vx - atmoVx;
   const relVy = v.vy - atmoVy;
   const airSpeed = Math.hypot(relVx, relVy);
@@ -2212,13 +2198,8 @@ function stepRigidBodySubstep(opts: {
 
     if (newR <= minClearanceR && v.missionTimeSec > 0.25) {
       // 计算相对地表的速度及径向向下撞击分量（区分飞机高速水平滑跑与垂直砸地！）
-      let groundVx = 0;
-      let groundVy = 0;
-      if (body.rotationPeriodSec > 0) {
-        const om = (2 * Math.PI) / body.rotationPeriodSec;
-        groundVx = -om * v.y;
-        groundVy = om * v.x;
-      }
+      const groundVx = 0;
+      const groundVy = 0;
       const relGvx = v.vx - groundVx;
       const relGvy = v.vy - groundVy;
       const totalRelSpeed = Math.hypot(relGvx, relGvy);
@@ -2434,15 +2415,7 @@ function updateTelemetryAndSituation(
   v.altitudeSeaLevelM = r - body.radiusM;
   v.altitudeTerrainM = Math.max(0, r - (body.radiusM + surf));
   v.orbitalSpeedMS = Math.hypot(v.vx, v.vy);
-
-  let rotVx = 0;
-  let rotVy = 0;
-  if (body.rotationPeriodSec > 0) {
-    const om = (2 * Math.PI) / body.rotationPeriodSec;
-    rotVx = -om * v.y;
-    rotVy = om * v.x;
-  }
-  v.surfaceSpeedMS = Math.hypot(v.vx - rotVx, v.vy - rotVy);
+  v.surfaceSpeedMS = v.orbitalSpeedMS;
   v.verticalSpeedMS = (v.x * v.vx + v.y * v.vy) / r;
 
   if (v.situation !== 'prelaunch' && v.situation !== 'landed' && v.situation !== 'splashed') {

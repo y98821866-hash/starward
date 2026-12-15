@@ -19,6 +19,7 @@ import {
 } from '../src/engine/physics';
 import { orbitToState, stateToOrbit } from '../src/engine/orbit';
 import { renderOrbitalMap } from '../src/renderer/mapRenderer';
+import { ParticleSystem } from '../src/renderer/fxRenderer';
 import { useGameStore } from '../src/store/gameStore';
 import { Blueprint } from '../src/types';
 
@@ -1034,5 +1035,101 @@ describe('Real Gameplay Full-Loop Bug Regression Suite', () => {
       cAfterHop.objectives.find((o) => o.id === 'obj_return')!.completed,
       'returnHome must NOT complete before outbound Moon objective is completed!'
     ).toBe(false);
+  });
+
+  it('12. ascends vertically from the launchpad with ZERO lateral ground drift and keeps exhaust smoke strictly above ground without mid-air pad-deflector plumes', () => {
+    // 12a. Vertical liftoff from Equatorial Spaceport (0.5 deg) MUST NOT drift laterally hundreds of meters relative to terrain/VAB!
+    const launchDeg = 0.5;
+    const launchRad = (launchDeg * Math.PI) / 180;
+    const rocket = spawnVesselFromBlueprint({
+      blueprint: STARTER_BLUEPRINTS[0],
+      partCatalog: PART_CATALOG,
+      body: EARTH_BODY,
+      launchAngleDeg: launchDeg,
+      sampleElevationFn: sampleTerrainElevationM,
+      utSec: 0,
+      assignedCrewIds: ['pilot_1'],
+    });
+
+    rocket.throttle = 1.0;
+    const worldVessels = [rocket];
+    triggerNextStage(rocket, worldVessels, PART_CATALOG, EARTH_BODY, 0);
+
+    for (let step = 1; step <= 80; step++) {
+      stepFlightWorld({
+        vessels: worldVessels,
+        activeVesselId: rocket.id,
+        partCatalog: PART_CATALOG,
+        bodyMap: CELESTIAL_MAP,
+        sampleElevationFn: sampleTerrainElevationM,
+        dtSec: 0.05,
+        timeWarp: 1,
+        utSec: step * 0.05,
+        steerInput: 0,
+      });
+    }
+
+    const thetaAfter4s = Math.atan2(rocket.y, rocket.x);
+    const horizontalDriftMeters = Math.abs(thetaAfter4s - launchRad) * EARTH_BODY.radiusM;
+    expect(rocket.altitudeTerrainM).toBeGreaterThan(20);
+    expect(
+      horizontalDriftMeters,
+      `Vertical launch drifted ${horizontalDriftMeters.toFixed(1)}m sideways relative to launchpad in 4s!`
+    ).toBeLessThan(1.0);
+
+    // 12b. Exhaust smoke at 85m AGL (96m ASL) must flow downward behind nozzle (no 20+ m/s sideways deflector split),
+    // and ground-level exhaust particles must deflect along terrain instead of tunneling underground!
+    const psMidAir = new ParticleSystem();
+    const groundR = EARTH_BODY.radiusM + 12;
+    psMidAir.emitEngineExhaust({
+      worldX: groundR + 85,
+      worldY: 0,
+      dirX: -1,
+      dirY: 0,
+      vesselVx: 22,
+      vesselVy: 0,
+      plumeType: 'kerolox',
+      exitDiameterM: 1.2,
+      throttle: 1.0,
+      altitudeM: 97,
+      nozzleGroundAltM: 85,
+      groundRadiusM: groundR,
+      hasAtmosphere: true,
+      isOnPad: false,
+      dt: 0.05,
+    });
+    expect(psMidAir.particles.length).toBeGreaterThan(0);
+    const maxLateralSpeedMidAir = Math.max(...psMidAir.particles.map((p) => Math.abs(p.vy)));
+    expect(
+      maxLateralSpeedMidAir,
+      'Mid-air rocket at 85m AGL must NOT spray sideways flame-trench plumes!'
+    ).toBeLessThan(6.0);
+
+    const psGround = new ParticleSystem();
+    for (let f = 0; f < 10; f++) {
+      psGround.emitEngineExhaust({
+        worldX: groundR + 0.8,
+        worldY: 0,
+        dirX: -1,
+        dirY: 0,
+        vesselVx: 0.5,
+        vesselVy: 0,
+        plumeType: 'kerolox',
+        exitDiameterM: 1.2,
+        throttle: 1.0,
+        altitudeM: 12.8,
+        nozzleGroundAltM: 0.8,
+        groundRadiusM: groundR,
+        hasAtmosphere: true,
+        isOnPad: true,
+        dt: 0.05,
+      });
+      psGround.step(0.05, -9.81, 0, true, 0, 0, groundR);
+    }
+    const minParticleR = Math.min(...psGround.particles.map((p) => Math.hypot(p.x, p.y)));
+    expect(
+      minParticleR,
+      `Smoke particles tunneled ${groundR - minParticleR}m underground below the grass!`
+    ).toBeGreaterThanOrEqual(groundR - 0.05);
   });
 });

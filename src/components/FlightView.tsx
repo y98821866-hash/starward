@@ -878,12 +878,13 @@ export const FlightView: React.FC = () => {
             const gMag = body.mu / (r * r);
             const atmo = sampleAtmosphere(body, vessel.altitudeSeaLevelM);
             const hasAtmo = Boolean(body.atmosphere && atmo.pressureAtm > 1e-4);
-            const bodyOmega =
-              body.rotationPeriodSec > 0 ? (2 * Math.PI) / body.rotationPeriodSec : 0;
-            const localRotVx = -bodyOmega * vessel.y;
-            const localRotVy = bodyOmega * vessel.x;
-            const atmoVx = hasAtmo ? localRotVx : 0;
-            const atmoVy = hasAtmo ? localRotVy : 0;
+            const vesselThetaRad = Math.atan2(vessel.y, vessel.x);
+            const elevBelowVessel = sampleTerrainElevationM(body, vesselThetaRad);
+            const surfBelowVessel =
+              body.seaLevelM !== null
+                ? Math.max(body.seaLevelM, elevBelowVessel)
+                : elevBelowVessel;
+            const groundRadiusM = body.radiusM + surfBelowVessel;
 
             const fwdX = Math.cos(vessel.angle);
             const fwdY = Math.sin(vessel.angle);
@@ -891,6 +892,21 @@ export const FlightView: React.FC = () => {
             const rightY = -Math.cos(vessel.angle);
 
             const activePlumesAudio: ActivePlumeAudioInput[] = [];
+            let totalActiveNozzles = 0;
+            for (const p of vessel.parts) {
+              const d = PART_CATALOG[p.partId];
+              const g = d?.resolve(p.variant);
+              if (g?.engine && p.engineActive && p.currentThrottle > 0.01) {
+                const nCount =
+                  g.engine.nozzleOffsetsXM && g.engine.nozzleOffsetsXM.length > 0
+                    ? g.engine.nozzleOffsetsXM.length
+                    : 1;
+                totalActiveNozzles += nCount;
+              }
+            }
+            const nozzleShare =
+              totalActiveNozzles > 1 ? 1 / Math.pow(totalActiveNozzles, 0.55) : 1;
+            let maxActiveThrottle = 0;
 
             for (const p of vessel.parts) {
               const def = PART_CATALOG[p.partId];
@@ -908,12 +924,13 @@ export const FlightView: React.FC = () => {
                   -upY,
                   vessel.situation === 'flying',
                   dtReal,
-                  vessel.situation === 'flying' ? vessel.vx : localRotVx,
-                  vessel.situation === 'flying' ? vessel.vy : localRotVy
+                  vessel.situation === 'flying' ? vessel.vx : 0,
+                  vessel.situation === 'flying' ? vessel.vy : 0
                 );
               }
 
               if (geo.engine && p.engineActive && p.currentThrottle > 0.01) {
+                maxActiveThrottle = Math.max(maxActiveThrottle, p.currentThrottle);
                 const plumeType =
                   p.variant.dualMode === 'closedCycle' && geo.engine.dualModeClosed
                     ? geo.engine.dualModeClosed.plumeType
@@ -924,47 +941,97 @@ export const FlightView: React.FC = () => {
                 });
 
                 if (requestedWarp <= 5) {
-                  const nozWorldX = pwX + fwdX * geo.engine.nozzleOffsetYM;
-                  const nozWorldY = pwY + fwdY * geo.engine.nozzleOffsetYM;
-                  particleSysRef.current.emitEngineExhaust({
-                    worldX: nozWorldX,
-                    worldY: nozWorldY,
-                    dirX: -fwdX,
-                    dirY: -fwdY,
-                    vesselVx: vessel.vx,
-                    vesselVy: vessel.vy,
-                    atmoVx,
-                    atmoVy,
-                    plumeType,
-                    exitDiameterM: geo.engine.nozzleExitDiameterM,
-                    throttle: p.currentThrottle,
-                    altitudeM: vessel.altitudeSeaLevelM,
-                    hasAtmosphere: hasAtmo,
-                    isOnPad: vessel.altitudeTerrainM < 90 && vessel.missionTimeSec < 12,
-                    dt: dtReal,
-                  });
+                  const offsets =
+                    geo.engine.nozzleOffsetsXM && geo.engine.nozzleOffsetsXM.length > 0
+                      ? geo.engine.nozzleOffsetsXM
+                      : [0];
+                  const subExitDiam =
+                    geo.engine.nozzleExitDiameterM / Math.sqrt(offsets.length);
+                  const cLoc = Math.cos(p.localRotation);
+                  const sLoc = Math.sin(p.localRotation);
+                  const jetWorldAngle =
+                    vessel.angle + p.localRotation + p.gimbalAngleRad;
+                  const jetDirX = -Math.cos(jetWorldAngle);
+                  const jetDirY = -Math.sin(jetWorldAngle);
 
-                  // 低空反推着陆扬尘 (< 30m)
-                  if (vessel.altitudeTerrainM < 32 && vessel.altitudeTerrainM > 0.2) {
-                    const bm = sampleBiomeAtAngle(body, Math.atan2(vessel.y, vessel.x));
-                    particleSysRef.current.emitSurfaceDust({
-                      worldX: vessel.x - upX * vessel.altitudeTerrainM,
-                      worldY: vessel.y - upY * vessel.altitudeTerrainM,
-                      upX,
-                      upY,
-                      surfaceColor: bm.surfacePalette.base,
-                      inVacuum: !hasAtmo,
-                      intensity: p.currentThrottle * (1 - vessel.altitudeTerrainM / 32),
+                  for (const ox of offsets) {
+                    const mx = p.mirrored ? -ox : ox;
+                    const nozLocalX =
+                      p.localX + mx * cLoc - geo.engine.nozzleOffsetYM * sLoc;
+                    const nozLocalY =
+                      p.localY + mx * sLoc + geo.engine.nozzleOffsetYM * cLoc;
+                    const nozWorldX =
+                      vessel.x + rightX * nozLocalX + fwdX * nozLocalY;
+                    const nozWorldY =
+                      vessel.y + rightY * nozLocalX + fwdY * nozLocalY;
+                    const nozGroundAltM = Math.max(
+                      0,
+                      Math.hypot(nozWorldX, nozWorldY) - groundRadiusM
+                    );
+
+                    particleSysRef.current.emitEngineExhaust({
+                      worldX: nozWorldX,
+                      worldY: nozWorldY,
+                      dirX: jetDirX,
+                      dirY: jetDirY,
+                      vesselVx: vessel.vx,
+                      vesselVy: vessel.vy,
+                      atmoVx: 0,
+                      atmoVy: 0,
+                      plumeType,
+                      exitDiameterM: subExitDiam,
+                      throttle: p.currentThrottle,
+                      altitudeM: vessel.altitudeSeaLevelM,
+                      nozzleGroundAltM: nozGroundAltM,
+                      groundRadiusM,
+                      nozzleShare,
+                      hasAtmosphere: hasAtmo,
+                      isOnPad: nozGroundAltM < 16,
                       dt: dtReal,
-                      baseVx: localRotVx,
-                      baseVy: localRotVy,
                     });
                   }
                 }
               }
             }
 
-            particleSysRef.current.step(dtReal, -upX * gMag, -upY * gMag, hasAtmo, atmoVx, atmoVy);
+            // 野外自然地形低空反推着陆扬尘（混凝土发射台起飞不喷泥土颗粒，仅下降着陆或远离星港野外低空悬停触发）
+            const vesselDeg = (((vesselThetaRad * 180) / Math.PI) % 360 + 360) % 360;
+            const onConcreteSpaceportPad =
+              body.id === 'earth' && vesselDeg >= 0.05 && vesselDeg <= 0.95 && vessel.verticalSpeedMS >= -0.4;
+            const overLiquidOcean =
+              body.seaLevelM !== null && elevBelowVessel < body.seaLevelM - 0.5;
+            if (
+              maxActiveThrottle > 0.05 &&
+              requestedWarp <= 5 &&
+              !onConcreteSpaceportPad &&
+              !overLiquidOcean &&
+              vessel.altitudeTerrainM < 22 &&
+              vessel.altitudeTerrainM > 0.15
+            ) {
+              const bm = sampleBiomeAtAngle(body, vesselThetaRad);
+              particleSysRef.current.emitSurfaceDust({
+                worldX: upX * (groundRadiusM + 0.35),
+                worldY: upY * (groundRadiusM + 0.35),
+                upX,
+                upY,
+                surfaceColor: bm.surfacePalette.base,
+                inVacuum: !hasAtmo,
+                intensity: maxActiveThrottle * (1 - vessel.altitudeTerrainM / 22),
+                dt: dtReal,
+                baseVx: 0,
+                baseVy: 0,
+              });
+            }
+
+            particleSysRef.current.step(
+              dtReal,
+              -upX * gMag,
+              -upY * gMag,
+              hasAtmo,
+              0,
+              0,
+              groundRadiusM
+            );
 
             // P2-4: 在轨高倍时间加速 (onRails 或 >5x) 时平滑停止发动机推进循环声，杜绝残留噪音
             if (vessel.onRails || requestedWarp > 5) {
@@ -1275,7 +1342,21 @@ export const FlightView: React.FC = () => {
             const gMag = body.mu / (r * r);
             const atmo = sampleAtmosphere(body, Math.max(0, r - body.radiusM));
             const hasAtmo = Boolean(body.atmosphere && atmo.pressureAtm > 1e-4);
-            particleSysRef.current.step(dtReal, -upX * gMag, -upY * gMag, hasAtmo, 0, 0);
+            const deadElev = sampleTerrainElevationM(
+              body,
+              Math.atan2(deadFocus.y, deadFocus.x)
+            );
+            const deadSurf =
+              body.seaLevelM !== null ? Math.max(body.seaLevelM, deadElev) : deadElev;
+            particleSysRef.current.step(
+              dtReal,
+              -upX * gMag,
+              -upY * gMag,
+              hasAtmo,
+              0,
+              0,
+              body.radiusM + deadSurf
+            );
           }
         }
       }
@@ -1450,9 +1531,6 @@ export const FlightView: React.FC = () => {
             particleSysRef.current.render(ctx, originX, originY, pxPerMeter);
 
             // 3.6 同一天体附近的所有载具与全部零件渲染
-            const bodyOmega =
-              body.rotationPeriodSec > 0 ? (2 * Math.PI) / body.rotationPeriodSec : 0;
-
             for (const v of curSave.vessels) {
               if (v.soiBodyId !== body.id) continue;
               const relX = v.x - originX;
@@ -1502,9 +1580,12 @@ export const FlightView: React.FC = () => {
                       ? geo.engine.nozzleOffsetsXM
                       : [0];
                   for (const ox of offsets) {
+                    const mx = p.mirrored ? -ox : ox;
                     ctx.save();
-                    ctx.translate(p.localX + ox, -p.localY - geo.engine.nozzleOffsetYM);
-                    ctx.rotate(-p.localRotation - p.gimbalAngleRad);
+                    ctx.translate(p.localX, -p.localY);
+                    ctx.rotate(-p.localRotation);
+                    ctx.translate(mx, -geo.engine.nozzleOffsetYM);
+                    ctx.rotate(-p.gimbalAngleRad);
                     renderEnginePlume(ctx, {
                       plumeType: pType,
                       exitDiameterM: geo.engine.nozzleExitDiameterM / Math.sqrt(offsets.length),
@@ -1629,10 +1710,10 @@ export const FlightView: React.FC = () => {
               renderTransonicVaporCone(ctx, maxW, v.machNumber, vAtmo.pressureAtm);
               ctx.restore();
 
-              // P1-6: 朝向扣除天体自转后的真实相对大气气流速度方向的弓形再入等离子激波光罩！
+              // P1-6: 朝向真实相对大气气流速度方向的弓形再入等离子激波光罩！
               if (v.heatingIntensity > 0.08) {
-                const airVx = v.vx - (-bodyOmega * v.y);
-                const airVy = v.vy - bodyOmega * v.x;
+                const airVx = v.vx;
+                const airVy = v.vy;
                 const velScreenAngle =
                   Math.hypot(airVx, airVy) > 0.5
                     ? Math.atan2(-airVy, airVx)

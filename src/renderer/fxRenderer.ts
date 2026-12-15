@@ -287,6 +287,7 @@ export interface WorldParticle {
 export class ParticleSystem {
   public particles: WorldParticle[] = [];
   private maxParticles = 2400;
+  private padSideFlip = 1;
 
   public setBudget(maxCount: number): void {
     this.maxParticles = Math.max(300, maxCount);
@@ -306,7 +307,7 @@ export class ParticleSystem {
     this.particles.push(p);
   }
 
-  /** 发射发动机尾烟与火星（高于 25km 或无大气时绝不产生烟雾！） */
+  /** 发射发动机尾烟与火星（高于 25km 或无大气时绝不产生烟雾；导流槽白烟仅在喷口临近地面 <16m 时生成在地面冲击点！） */
   public emitEngineExhaust(opts: {
     worldX: number;
     worldY: number;
@@ -320,6 +321,9 @@ export class ParticleSystem {
     exitDiameterM: number;
     throttle: number;
     altitudeM: number;
+    nozzleGroundAltM?: number;
+    groundRadiusM?: number;
+    nozzleShare?: number;
     hasAtmosphere: boolean;
     isOnPad: boolean;
     dt: number;
@@ -327,28 +331,55 @@ export class ParticleSystem {
     if (opts.throttle <= 0.02) return;
     const airVx = opts.atmoVx ?? 0;
     const airVy = opts.atmoVy ?? 0;
+    const share = Math.max(0.2, Math.min(1, opts.nozzleShare ?? 1));
 
-    // 发射台导流槽巨量白烟（离台 150m 内，携带当地共转大气基准速度向左右对称水平冲出！）
-    if (opts.hasAtmosphere && opts.isOnPad && opts.altitudeM < 150) {
-      const count = Math.min(8, Math.ceil(90 * opts.throttle * opts.dt));
+    const rNoz = Math.max(1, Math.hypot(opts.worldX, opts.worldY));
+    const upX = opts.worldX / rNoz;
+    const upY = opts.worldY / rNoz;
+    const tanX = upY;
+    const tanY = -upX;
+    const nozGroundAlt =
+      opts.nozzleGroundAltM ??
+      (opts.groundRadiusM ? Math.max(0, rNoz - opts.groundRadiusM) : opts.isOnPad ? 2 : 999);
+    const downDot = -(opts.dirX * upX + opts.dirY * upY);
+
+    // 1. 发射台导流槽与近地尾流冲击白烟（仅当喷口距地面 < 16m 且尾流朝向地面时，生成在【地面撞击点】向两侧贴地翻滚扩散！）
+    if (opts.hasAtmosphere && nozGroundAlt < 16 && downDot > 0.35) {
+      const groundFactor = Math.max(0, 1 - nozGroundAlt / 16) * downDot;
+      const gR = opts.groundRadiusM ?? rNoz - nozGroundAlt;
+      // 喷流沿 dirX, dirY 射向地面的交点估算
+      const hitDist = nozGroundAlt / Math.max(0.35, downDot);
+      const rawHitX = opts.worldX + opts.dirX * hitDist;
+      const rawHitY = opts.worldY + opts.dirY * hitDist;
+      const hitNorm = Math.max(1, Math.hypot(rawHitX, rawHitY));
+      const groundHitX = (rawHitX / hitNorm) * (gR + 0.9);
+      const groundHitY = (rawHitY / hitNorm) * (gR + 0.9);
+
+      const rawCount = 78 * opts.throttle * groundFactor * share * opts.dt;
+      const count = Math.min(
+        8,
+        Math.floor(rawCount + (Math.random() < rawCount % 1 ? 1 : 0))
+      );
       for (let i = 0; i < count; i++) {
-        const side = i % 2 === 0 ? 1 : -1;
-        const perpX = -opts.dirY * side;
-        const perpY = opts.dirX * side;
-        const spd = 18 + Math.random() * 18;
+        this.padSideFlip = -this.padSideFlip;
+        const side = this.padSideFlip;
+        const spd = (14 + Math.random() * 16) * (0.55 + 0.45 * groundFactor);
+        const subT = Math.random() * opts.dt;
+        const pvx = airVx + tanX * side * spd + upX * (1.2 + Math.random() * 2.4);
+        const pvy = airVy + tanY * side * spd + upY * (1.2 + Math.random() * 2.4);
         this.push({
           kind: 'smoke',
-          x: opts.worldX + (Math.random() - 0.5) * 2,
-          y: opts.worldY + (Math.random() - 0.5) * 2,
-          vx: airVx + perpX * spd + (Math.random() - 0.5) * 4,
-          vy: airVy + perpY * spd + (Math.random() - 0.5) * 4,
-          age: 0,
-          maxAge: 5 + Math.random() * 4,
-          sizeStart: 2.2,
-          sizeEnd: 18 + Math.random() * 6,
-          colorStart: '#F5F5F2',
-          colorEnd: '#C9CED6',
-          alphaStart: 0.75,
+          x: groundHitX + tanX * side * (0.6 + Math.random() * 1.6) + pvx * subT,
+          y: groundHitY + tanY * side * (0.6 + Math.random() * 1.6) + pvy * subT,
+          vx: pvx,
+          vy: pvy,
+          age: subT,
+          maxAge: 3.8 + Math.random() * 2.6,
+          sizeStart: 1.8 + opts.exitDiameterM * 0.45,
+          sizeEnd: 12 + opts.exitDiameterM * 3.5 + Math.random() * 5,
+          colorStart: '#F7F8FA',
+          colorEnd: '#CFD5DF',
+          alphaStart: 0.68 * (0.45 + 0.55 * groundFactor),
           alphaEnd: 0,
           additive: false,
           affectedByGravity: false,
@@ -358,30 +389,88 @@ export class ParticleSystem {
       }
     }
 
-    // 大气层 25 km 以下发射发动机烟迹
+    // 2. 大气层 25 km 以下连续体积尾烟柱（起点置于明亮尾焰中后段 + 亚帧轨迹插值，彻底消除断续泥点串！）
     if (
       opts.hasAtmosphere &&
       opts.altitudeM < 25_000 &&
-      (opts.plumeType === 'kerolox' || opts.plumeType === 'solid' || opts.plumeType === 'aerospike')
+      (opts.plumeType === 'kerolox' ||
+        opts.plumeType === 'methalox' ||
+        opts.plumeType === 'solid' ||
+        opts.plumeType === 'aerospike' ||
+        opts.plumeType === 'jetAfterburn')
     ) {
       const isSolid = opts.plumeType === 'solid';
-      const rate = isSolid ? 48 : 30 * opts.throttle;
-      const count = Math.floor(rate * opts.dt + (Math.random() < (rate * opts.dt) % 1 ? 1 : 0));
+      const isMethalox = opts.plumeType === 'methalox';
+      const altFade = Math.max(0.15, 1 - opts.altitudeM / 25_000);
+      const rate = (isSolid ? 68 : isMethalox ? 38 : 54) * opts.throttle * share;
+      const expected = rate * opts.dt;
+      const count = Math.min(
+        10,
+        Math.floor(expected + (Math.random() < expected % 1 ? 1 : 0))
+      );
+
+      // 尾烟凝结起点位于喷管外明亮焰心之后，避免盖在喷口金属圈上
+      const flameLeadM = opts.exitDiameterM * (1.35 + 1.15 * opts.throttle);
+      const baseSpawnX = opts.worldX + opts.dirX * flameLeadM;
+      const baseSpawnY = opts.worldY + opts.dirY * flameLeadM;
+      const perpJetX = -opts.dirY;
+      const perpJetY = opts.dirX;
+
       for (let i = 0; i < count; i++) {
-        const spd = isSolid ? 25 : 20;
+        const subT = (i + Math.random()) / Math.max(1, count) * opts.dt;
+        const jetSpd = (isSolid ? 28 : 22) * (0.55 + 0.45 * opts.throttle);
+        const lateralJitter = (Math.random() - 0.5) * (2.6 + opts.exitDiameterM * 0.8);
+        let pvx =
+          airVx +
+          (opts.vesselVx - airVx) * 0.22 +
+          opts.dirX * jetSpd +
+          perpJetX * lateralJitter;
+        let pvy =
+          airVy +
+          (opts.vesselVy - airVy) * 0.22 +
+          opts.dirY * jetSpd +
+          perpJetY * lateralJitter;
+
+        let sx =
+          baseSpawnX +
+          perpJetX * (Math.random() - 0.5) * opts.exitDiameterM * 0.45 +
+          (pvx - opts.vesselVx) * subT;
+        let sy =
+          baseSpawnY +
+          perpJetY * (Math.random() - 0.5) * opts.exitDiameterM * 0.45 +
+          (pvy - opts.vesselVy) * subT;
+
+        // 若刚离地时火焰尾端触及地面，自动抬回地表之上并转为左右贴地扩散，绝不钻进地下泥土！
+        if (opts.groundRadiusM) {
+          const sr = Math.hypot(sx, sy);
+          const floorR = opts.groundRadiusM + 0.6;
+          if (sr < floorR && sr > 1) {
+            const snx = sx / sr;
+            const sny = sy / sr;
+            sx = snx * floorR;
+            sy = sny * floorR;
+            const vDown = pvx * snx + pvy * sny;
+            if (vDown < 0) {
+              const side = Math.random() < 0.5 ? -1 : 1;
+              pvx = pvx - snx * vDown + sny * side * Math.abs(vDown) * 0.65;
+              pvy = pvy - sny * vDown - snx * side * Math.abs(vDown) * 0.65;
+            }
+          }
+        }
+
         this.push({
           kind: 'smoke',
-          x: opts.worldX,
-          y: opts.worldY,
-          vx: airVx + (opts.vesselVx - airVx) * 0.25 + opts.dirX * spd + (Math.random() - 0.5) * 3,
-          vy: airVy + (opts.vesselVy - airVy) * 0.25 + opts.dirY * spd + (Math.random() - 0.5) * 3,
-          age: 0,
-          maxAge: isSolid ? 7 + Math.random() * 3 : 5 + Math.random() * 3,
-          sizeStart: opts.exitDiameterM * (isSolid ? 1.2 : 0.95),
-          sizeEnd: opts.exitDiameterM * (isSolid ? 7.5 : 5.5),
-          colorStart: isSolid ? '#F4F1EA' : '#8A7A6A',
-          colorEnd: isSolid ? '#D9D4CA' : '#B8B0A6',
-          alphaStart: isSolid ? 0.78 : 0.5,
+          x: sx,
+          y: sy,
+          vx: pvx,
+          vy: pvy,
+          age: subT * 0.5,
+          maxAge: isSolid ? 5.5 + Math.random() * 2.5 : isMethalox ? 2.4 + Math.random() * 1.4 : 4.2 + Math.random() * 2.2,
+          sizeStart: Math.max(0.65, opts.exitDiameterM * (isSolid ? 1.15 : 0.92)),
+          sizeEnd: Math.max(3.2, opts.exitDiameterM * (isSolid ? 7.2 : isMethalox ? 4.2 : 5.8)),
+          colorStart: isSolid ? '#FAF7F0' : isMethalox ? '#EFF5FF' : '#F2F0EA',
+          colorEnd: isSolid ? '#CFCBC2' : isMethalox ? '#CBD6E6' : '#C8CFD9',
+          alphaStart: (isSolid ? 0.72 : isMethalox ? 0.3 : 0.52) * altFade,
           alphaEnd: 0,
           additive: false,
           affectedByGravity: false,
@@ -726,7 +815,8 @@ export class ParticleSystem {
     gravY: number,
     hasAtmosphere: boolean,
     atmoVx = 0,
-    atmoVy = 0
+    atmoVy = 0,
+    groundRadiusM?: number
   ): void {
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
@@ -747,6 +837,31 @@ export class ParticleSystem {
       }
       p.x += p.vx * dt;
       p.y += p.vy * dt;
+
+      // 地表阻挡与贴地气流偏转：杜绝任何尾烟、火花或扬尘穿透绿草地钻进地下泥土层！
+      if (groundRadiusM && groundRadiusM > 0) {
+        const rP = Math.hypot(p.x, p.y);
+        const u = Math.min(1, p.age / Math.max(0.01, p.maxAge));
+        const curSize = p.sizeStart + (p.sizeEnd - p.sizeStart) * u;
+        const floorR = groundRadiusM + Math.max(0.12, curSize * 0.16);
+        if (rP < floorR && rP > 1) {
+          const nx = p.x / rP;
+          const ny = p.y / rP;
+          p.x = nx * floorR;
+          p.y = ny * floorR;
+          const vRad = p.vx * nx + p.vy * ny;
+          if (vRad < 0) {
+            const tx = ny;
+            const ty = -nx;
+            const vTan = p.vx * tx + p.vy * ty;
+            const spreadDir = Math.abs(vTan) > 0.4 ? Math.sign(vTan) : i % 2 === 0 ? 1 : -1;
+            const deflectedTan = vTan + spreadDir * Math.abs(vRad) * 0.55;
+            p.vx = tx * deflectedTan + nx * 0.35;
+            p.vy = ty * deflectedTan + ny * 0.35;
+          }
+        }
+      }
+
       p.rotation += p.rotSpeed * dt;
     }
   }

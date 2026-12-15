@@ -1324,7 +1324,7 @@ function drawSingleModule(ctx: CanvasRenderingContext2D, mod: DrawModule, env: M
       // 出口 0.03m 加强环与内壁深色窄边
       const rimH = Math.min(0.035, len * 0.1);
       ctx.fillStyle = MATERIAL_PALETTES.nozzleInner.dark;
-      ctx.fillRect(-hwExit * 0.94, -len, mod.exitWidth * 0.94 * 2, rimH * 0.7);
+      ctx.fillRect(-hwExit * 0.94, -len, mod.exitWidth * 0.94, rimH * 0.7);
       ctx.fillStyle = createCylinderFiveBandGradient(ctx, -hwExit, mod.exitWidth, 'aluminum');
       ctx.fillRect(-hwExit, -len, mod.exitWidth, rimH * 0.65);
 
