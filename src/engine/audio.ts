@@ -115,33 +115,41 @@ export class StarwardAudioEngine {
     return typeof (window.AudioContext ?? win.webkitAudioContext) === 'function';
   }
 
-  /** 在浏览器首次用户手势（pointerdown / keydown / touchstart）时自动安全解锁 AudioContext */
+  /** 在浏览器用户手势（pointerdown / pointerup / touchend / click / keydown）时自动安全解锁或恢复 iOS Safari interrupted AudioContext */
   private bindGestureUnlock(): void {
     if (this.unlockListenersBound || typeof window === 'undefined') return;
     if (!this.isSupported()) return;
 
     this.unlockListenersBound = true;
-    const onFirstGesture = () => {
+    const onGesture = () => {
+      if (this.ctx && this.ctx.state === 'running') return;
       void this.unlock();
-      if (this.ctx && this.ctx.state === 'running') {
-        window.removeEventListener('pointerdown', onFirstGesture);
-        window.removeEventListener('keydown', onFirstGesture);
-        window.removeEventListener('touchstart', onFirstGesture);
-      }
     };
 
-    window.addEventListener('pointerdown', onFirstGesture, { passive: true });
-    window.addEventListener('keydown', onFirstGesture, { passive: true });
-    window.addEventListener('touchstart', onFirstGesture, { passive: true });
+    window.addEventListener('pointerdown', onGesture, { passive: true });
+    window.addEventListener('pointerup', onGesture, { passive: true });
+    window.addEventListener('touchend', onGesture, { passive: true });
+    window.addEventListener('click', onGesture, { passive: true });
+    window.addEventListener('keydown', onGesture, { passive: true });
   }
 
-  /** 手动或由用户手势触发解锁音频引擎 */
+  /** 手动或由用户手势触发解锁音频引擎（兼容 iOS/iPadOS Safari 'suspended' 与锁屏切回后的 'interrupted' 状态） */
   public async unlock(): Promise<void> {
     if (!this.isSupported()) return;
     try {
       const ctx = this.ensureContext();
       if (!ctx) return;
-      if (ctx.state === 'suspended') {
+      if ((ctx.state as string) !== 'running' && (ctx.state as string) !== 'closed') {
+        // 播放 1 帧静音脉冲帮助 iOS/iPadOS WebKit 在同步手势栈中即时激活硬件音频通道
+        try {
+          const silentBuf = ctx.createBuffer(1, 1, ctx.sampleRate || 44100);
+          const src = ctx.createBufferSource();
+          src.buffer = silentBuf;
+          src.connect(ctx.destination);
+          src.start(0);
+        } catch {
+          // ignore
+        }
         await ctx.resume();
       }
       this.ensureMusicScheduler();
@@ -206,7 +214,7 @@ export class StarwardAudioEngine {
   private getReadyContext(): AudioContext | null {
     const ctx = this.ensureContext();
     if (!ctx) return null;
-    if (ctx.state === 'suspended') {
+    if ((ctx.state as string) !== 'running' && (ctx.state as string) !== 'closed') {
       void ctx.resume().catch(() => {});
     }
     return ctx;

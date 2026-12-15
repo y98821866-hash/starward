@@ -1277,10 +1277,6 @@ function drawSingleModule(ctx: CanvasRenderingContext2D, mod: DrawModule, env: M
       ctx.translate(cx, mod.yTop);
       ctx.rotate(gimbal + fixedTilt);
 
-      if (mod.backRowDim) {
-        ctx.filter = 'brightness(0.75)';
-      }
-
       const hwThroat = mod.throatWidth / 2;
       const hwExit = mod.exitWidth / 2;
 
@@ -1348,7 +1344,12 @@ function drawSingleModule(ctx: CanvasRenderingContext2D, mod: DrawModule, env: M
         ctx.restore();
       }
 
-      ctx.filter = 'none';
+      // 后排交错喷管采用原生半透明暗影叠绘代替 Safari 不兼容/慢速的 ctx.filter
+      if (mod.backRowDim) {
+        buildBellPath();
+        ctx.fillStyle = 'rgba(8, 12, 20, 0.28)';
+        ctx.fill();
+      }
       ctx.restore();
       break;
     }

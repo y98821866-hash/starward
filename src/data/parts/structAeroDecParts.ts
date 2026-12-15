@@ -2393,6 +2393,7 @@ export const STRUCT_AERO_DEC_PARTS: PartDefinition[] = [
     techNodeId: 'aviation',
     capabilities: {
       wingAreaM2: 4.8,
+      controlSurfaceDeflectionDeg: 16,
     },
     resolve: (v) => {
       const chord = (v.length ?? 4.0) < 3.0 ? 2.2 : 4.0;

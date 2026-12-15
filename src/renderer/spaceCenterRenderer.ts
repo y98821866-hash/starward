@@ -184,9 +184,6 @@ export function renderSpaceCenterPanorama(
 
     const isSelected = opts.hoveredOrSelectedId === item.id;
     ctx.save();
-    if (isSelected) {
-      ctx.filter = 'brightness(1.14)';
-    }
 
     drawBuildingByLevel(ctx, {
       id: item.id,
@@ -202,13 +199,14 @@ export function renderSpaceCenterPanorama(
       partCatalog: opts.partCatalog,
     });
 
-    // 选中 / 按下 2px 航天蓝高亮外框（06 文档 2.5 节）
+    // 选中 / 按下 2px 航天蓝高亮外框 + 柔光提亮（不用 ctx.filter，100% 满帧兼容 iPad Safari！）
     if (isSelected) {
-      ctx.filter = 'none';
+      ctx.fillStyle = 'rgba(98, 184, 255, 0.09)';
       ctx.strokeStyle = UI_COLORS.accentBlue;
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.roundRect(sx - bw / 2 - 6, groundY - bh - 8, bw + 12, bh + 12, 8);
+      ctx.fill();
       ctx.stroke();
     }
 

@@ -40,6 +40,7 @@ import { getCelestialWorldState, stateToOrbit } from '../engine/orbit';
 import { audioEngine } from '../engine/audio';
 
 const STORAGE_KEY = 'starward_save_v1';
+const QUICK_STORAGE_KEY = 'starward_quick_vab_v1';
 
 export type ScreenRoute = 'mainMenu' | 'spaceCenter' | 'vab' | 'flight';
 
@@ -136,13 +137,20 @@ function loadStoredSave(): GameSaveData | null {
   }
 }
 
+let activePersistIsQuick = false;
+
 function persistSave(save: GameSaveData): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(save));
+    const key = activePersistIsQuick ? QUICK_STORAGE_KEY : STORAGE_KEY;
+    window.localStorage.setItem(key, JSON.stringify(save));
   } catch {
     // ignore quota errors
   }
+}
+
+function cloneSaveData(save: GameSaveData): GameSaveData {
+  return JSON.parse(JSON.stringify(save)) as GameSaveData;
 }
 
 function cloneBp(bp: Blueprint): Blueprint {
@@ -152,6 +160,9 @@ function cloneBp(bp: Blueprint): Blueprint {
 export interface GameStoreState {
   screen: ScreenRoute;
   hasStoredSave: boolean;
+  isQuickSandboxSession: boolean;
+  preLaunchSnapshot: GameSaveData | null;
+  contractRefreshCounter: number;
   save: GameSaveData;
 
   // 组装车间状态与历史栈
@@ -213,9 +224,13 @@ export interface GameStoreState {
   refreshOfferedContracts: () => void;
   hireAstronaut: (candidateId: string) => void;
 
-  // 飞行、科学、发现、EVA、回收与沙盒观光传送 Actions
+  // 飞行、科学、发现、EVA、回收、回退与沙盒观光传送 Actions
   launchFromEditor: () => boolean;
   launchPadBlueprintDirectly: () => boolean;
+  revertToLaunch: () => boolean;
+  revertToEditor: () => boolean;
+  acknowledgeVesselDestroyed: (target: 'spaceCenter' | 'vab') => void;
+  notifyStagePartsActivatedInFlight: (activatedPartIds: string[], vessel: VesselData) => void;
   switchToExistingVessel: (vesselId: string) => void;
   recordDiscovery: (entry: Omit<DiscoveryEntry, 'discoveredAtUtSec'>) => boolean;
   unlockMedal: (medalId: string) => void;
@@ -250,9 +265,12 @@ export const useGameStore = create<GameStoreState>((set, get) => {
   return {
     screen: 'mainMenu',
     hasStoredSave: Boolean(initialStored),
+    isQuickSandboxSession: false,
+    preLaunchSnapshot: null,
+    contractRefreshCounter: 0,
     save: initialSave,
 
-    editorBlueprint: cloneBp(STARTER_BLUEPRINTS[0]),
+    editorBlueprint: reflowBlueprintConnections(cloneBp(STARTER_BLUEPRINTS[0]), PART_CATALOG),
     undoStack: [],
     redoStack: [],
     selectedInstanceId: null,
@@ -277,6 +295,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     setScreen: (screen) => set({ screen }),
 
     startNewGame: (mode) => {
+      activePersistIsQuick = false;
       const fresh = createFreshSave(mode);
       fresh.settings = { ...get().save.settings };
       persistSave(fresh);
@@ -284,8 +303,11 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       set({
         save: fresh,
         hasStoredSave: true,
+        isQuickSandboxSession: false,
+        preLaunchSnapshot: null,
+        contractRefreshCounter: 0,
         screen: 'spaceCenter',
-        editorBlueprint: cloneBp(starterBp),
+        editorBlueprint: reflowBlueprintConnections(cloneBp(starterBp), PART_CATALOG),
         undoStack: [],
         redoStack: [],
         selectedInstanceId: null,
@@ -296,20 +318,28 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     continueSavedGame: () => {
+      activePersistIsQuick = false;
       const stored = loadStoredSave() ?? get().save;
       audioEngine.applySettings(stored.settings);
+      const hasLiveActive =
+        stored.activeVesselId && stored.vessels.some((v) => v.id === stored.activeVesselId);
       set({
         save: stored,
-        screen: stored.activeVesselId ? 'flight' : 'spaceCenter',
+        isQuickSandboxSession: false,
+        screen: hasLiveActive ? 'flight' : 'spaceCenter',
       });
     },
 
     openQuickVab: () => {
+      // 使用独立沙盒会话键，100% 保护玩家原有的正式生涯/沙盒主存档不被覆盖！
+      activePersistIsQuick = true;
       const sandbox = createFreshSave('sandbox');
       sandbox.settings = { ...get().save.settings };
       set({
         save: sandbox,
-        editorBlueprint: cloneBp(STARTER_BLUEPRINTS[1]),
+        isQuickSandboxSession: true,
+        preLaunchSnapshot: null,
+        editorBlueprint: reflowBlueprintConnections(cloneBp(STARTER_BLUEPRINTS[1]), PART_CATALOG),
         undoStack: [],
         redoStack: [],
         selectedInstanceId: null,
@@ -319,7 +349,9 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
     saveNow: () => {
       persistSave(get().save);
-      set({ hasStoredSave: true });
+      if (!activePersistIsQuick) {
+        set({ hasStoredSave: true });
+      }
     },
 
     updateSettings: (patch) => {
@@ -676,18 +708,20 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     refreshOfferedContracts: () => {
-      const { save } = get();
+      const { save, contractRefreshCounter, pushToast } = get();
+      const nextCounter = contractRefreshCounter + 1;
       const activeAndDone = save.contracts.filter((c) => c.status !== 'offered');
       const newlyOffered = generateAvailableContracts(
         save.unlockedTechIds,
         save.reputation,
         activeAndDone.filter((c) => c.status === 'completed').map((c) => c.id),
         activeAndDone,
-        save.utSec + 86_400
+        save.utSec + nextCounter * 16 * 86_400
       );
       const nextSave = { ...save, contracts: [...activeAndDone, ...newlyOffered] };
       persistSave(nextSave);
-      set({ save: nextSave });
+      set({ save: nextSave, contractRefreshCounter: nextCounter });
+      pushToast('任务中心已刷新最新航天委托', 'info');
     },
 
     hireAstronaut: (candidateId) => {
@@ -738,6 +772,9 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
       const stats = computeBlueprintStats(editorBlueprint, PART_CATALOG);
       const isPlane = editorBlueprint.facility === 'sph';
+
+      // 在扣减发射费用与指派宇航员前记录完整发射前快照，支持随时「回退至发射台 / 回退至组装车间」无损试飞！
+      const snapshotBeforeLaunch = cloneSaveData(get().save);
 
       if (save.mode === 'career') {
         const buildBuilding = isPlane ? 'sph' : 'vab';
@@ -807,7 +844,11 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         activeEvaId: null,
       };
       persistSave(nextSave);
-      set({ save: nextSave, screen: 'flight' });
+      set({
+        save: nextSave,
+        preLaunchSnapshot: snapshotBeforeLaunch,
+        screen: 'flight',
+      });
       return true;
     },
 
@@ -819,6 +860,131 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         (save.mode === 'sandbox' ? STARTER_BLUEPRINTS[1] : STARTER_BLUEPRINTS[0]);
       loadBlueprintIntoEditor(bp);
       return launchFromEditor();
+    },
+
+    revertToLaunch: () => {
+      const { preLaunchSnapshot, launchFromEditor, pushToast } = get();
+      audioEngine.stopEngineLoop();
+      if (preLaunchSnapshot) {
+        const restored = cloneSaveData(preLaunchSnapshot);
+        persistSave(restored);
+        set({ save: restored });
+      }
+      const ok = launchFromEditor();
+      if (ok) {
+        pushToast('已回退并重置至发射台待命状态', 'info');
+      }
+      return ok;
+    },
+
+    revertToEditor: () => {
+      const { preLaunchSnapshot, save, pushToast } = get();
+      audioEngine.stopEngineLoop();
+      if (preLaunchSnapshot) {
+        const restored = cloneSaveData(preLaunchSnapshot);
+        persistSave(restored);
+        set({
+          save: restored,
+          preLaunchSnapshot: null,
+          screen: 'vab',
+        });
+        pushToast('已回退至发射前并退还本次试飞经费与乘员', 'info');
+        return true;
+      }
+      // 兜底：若无快照（如读档继续的在轨任务），释放任何指向已不存在载具的乘员并返回组装车间
+      const liveVesselIds = new Set(save.vessels.map((v) => v.id));
+      const fixedAstros = save.astronauts.map((a) =>
+        a.status === 'assigned' && (!a.assignedVesselId || !liveVesselIds.has(a.assignedVesselId))
+          ? {
+              ...a,
+              status: (save.settings.astronautRespawn ? 'available' : 'kia') as 'available' | 'kia',
+              assignedVesselId: undefined,
+            }
+          : a
+      );
+      const nextSave = { ...save, astronauts: fixedAstros, activeVesselId: null };
+      persistSave(nextSave);
+      set({ save: nextSave, screen: 'vab' });
+      return true;
+    },
+
+    acknowledgeVesselDestroyed: (target) => {
+      const { save } = get();
+      audioEngine.stopEngineLoop();
+      const liveVesselIds = new Set(save.vessels.map((v) => v.id));
+      const respawn = save.settings.astronautRespawn;
+      const nextAstronauts = save.astronauts.map((a) => {
+        if (a.status === 'assigned' && (!a.assignedVesselId || !liveVesselIds.has(a.assignedVesselId))) {
+          return {
+            ...a,
+            status: (respawn ? 'available' : 'kia') as 'available' | 'kia',
+            assignedVesselId: undefined,
+          };
+        }
+        return a;
+      });
+      const nextSave: GameSaveData = {
+        ...save,
+        astronauts: nextAstronauts,
+        activeVesselId: null,
+        activeEvaId: null,
+      };
+      persistSave(nextSave);
+      set({
+        save: nextSave,
+        preLaunchSnapshot: null,
+        screen: target,
+      });
+    },
+
+    notifyStagePartsActivatedInFlight: (activatedPartIds, vessel) => {
+      if (activatedPartIds.length === 0) return;
+      const { addCurrencyDelta, pushToast } = get();
+      const idSet = new Set(activatedPartIds);
+      let anyChanged = false;
+      const completedRewards: { title: string; funds: number; sci: number; rep: number }[] = [];
+
+      const nextContracts = get().save.contracts.map((c) => {
+        if (c.status !== 'active') return c;
+        let allDone = true;
+        const nextObjs = c.objectives.map((obj) => {
+          if (obj.completed) return obj;
+          let hit = false;
+          if (obj.checkKind === 'activatePart' && obj.targetPartId && idSet.has(obj.targetPartId)) {
+            const altOk =
+              vessel.altitudeSeaLevelM >= (obj.minAltM ?? -Infinity) &&
+              vessel.altitudeSeaLevelM <= (obj.maxAltM ?? Infinity);
+            const bodyOk = !obj.targetBodyId || obj.targetBodyId === vessel.soiBodyId;
+            if (altOk && bodyOk) hit = true;
+          }
+          if (hit) anyChanged = true;
+          const finalDone = obj.completed || hit;
+          if (!finalDone) allDone = false;
+          return hit ? { ...obj, completed: true } : obj;
+        });
+        if (allDone) {
+          anyChanged = true;
+          completedRewards.push({
+            title: c.titleZh,
+            funds: c.rewardFunds,
+            sci: c.rewardScience,
+            rep: c.rewardReputation,
+          });
+          return { ...c, objectives: nextObjs, status: 'completed' as const };
+        }
+        return { ...c, objectives: nextObjs };
+      });
+
+      if (anyChanged) {
+        const nextSave = { ...get().save, contracts: nextContracts };
+        persistSave(nextSave);
+        set({ save: nextSave });
+        for (const rw of completedRewards) {
+          audioEngine.playMedalUnlocked();
+          addCurrencyDelta({ funds: rw.funds, science: rw.sci, reputation: rw.rep });
+          pushToast(`合同完成：${rw.title}！`, 'gold');
+        }
+      }
     },
 
     switchToExistingVessel: (vesselId) => {
@@ -977,6 +1143,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           ...part.storedScience.filter((r) => r.key !== report.key),
           report,
         ];
+        persistSave(save);
         pushToast(`实验数据已存入 ${PART_CATALOG[part.partId]?.nameZh}，返航回收可获全额科学点`, 'info');
       } else if (action === 'transmit' && vessel) {
         // 真实计算飞船与地球的太阳系距离，以及本船天线 + 轨道中继网有效通信距离与耗电量 (P1-4)
@@ -1100,7 +1267,12 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         if (vessel.situation === 'orbiting') {
           unlockMedal('first_orbit');
         }
-        if (landed && get().save.unlockedMedals['moon_landing'] && vessel.missionTimeSec > 30) {
+        if (
+          landed &&
+          vessel.visitedBodies?.includes('moon') &&
+          get().save.unlockedMedals['moon_landing'] &&
+          vessel.missionTimeSec > 30
+        ) {
           unlockMedal('moon_sample_return');
         }
       } else if (vessel.soiBodyId === 'moon') {
@@ -1160,9 +1332,17 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
       const nextContracts = get().save.contracts.map((c) => {
         if (c.status !== 'active') return c;
-        let allDone = true;
-        const nextObjs = c.objectives.map((obj) => {
-          if (obj.completed) return obj;
+
+        // 第一遍：先评估所有非 returnHome 的前置目标，确保往返合同不能在未完成去程前提前勾选返航！
+        const requiredRemoteBodies = Array.from(
+          new Set(
+            c.objectives
+              .map((o) => o.targetBodyId)
+              .filter((bid): bid is string => Boolean(bid && bid !== 'earth'))
+          )
+        );
+        const firstPassObjs = c.objectives.map((obj) => {
+          if (obj.completed || obj.checkKind === 'returnHome') return obj;
           let hit = false;
           if (obj.checkKind === 'reachAltitude') {
             if (
@@ -1174,7 +1354,9 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           } else if (obj.checkKind === 'enterOrbit') {
             if (
               (!obj.targetBodyId || obj.targetBodyId === vessel.soiBodyId) &&
-              vessel.situation === 'orbiting'
+              vessel.situation === 'orbiting' &&
+              (!obj.minPeriapsisM ||
+                (vessel.orbit && vessel.orbit.periapsisAltM >= obj.minPeriapsisM))
             ) {
               hit = true;
             }
@@ -1193,20 +1375,17 @@ export const useGameStore = create<GameStoreState>((set, get) => {
             ) {
               hit = true;
             }
-          } else if (obj.checkKind === 'returnHome') {
-            if (
-              vessel.soiBodyId === 'earth' &&
-              vessel.missionTimeSec > 25 &&
-              (vessel.situation === 'landed' || vessel.situation === 'splashed')
-            ) {
-              hit = true;
-            }
           } else if (obj.checkKind === 'visitLandmark' && obj.targetLandmarkId) {
             if (get().save.discoveries[`landmark:${obj.targetLandmarkId}`]) {
               hit = true;
             }
           } else if (obj.checkKind === 'stationParts') {
+            const isValidStationOrBaseSituation =
+              vessel.situation === 'orbiting' ||
+              (vessel.soiBodyId !== 'earth' &&
+                (vessel.situation === 'landed' || vessel.situation === 'splashed'));
             if (
+              isValidStationOrBaseSituation &&
               (!obj.targetBodyId || obj.targetBodyId === vessel.soiBodyId) &&
               (!obj.targetPartId || vessel.parts.some((p) => p.partId === obj.targetPartId))
             ) {
@@ -1214,7 +1393,9 @@ export const useGameStore = create<GameStoreState>((set, get) => {
             }
           } else if (obj.checkKind === 'activatePart' && obj.targetPartId) {
             const hasActiveTarget = vessel.parts.some(
-              (p) => p.partId === obj.targetPartId && (p.engineActive || p.deployed || p.chuteState !== 'stowed')
+              (p) =>
+                p.partId === obj.targetPartId &&
+                (p.engineActive || p.deployed || p.chuteState !== 'stowed' || p.fairingJettisoned)
             );
             const altOk =
               vessel.altitudeSeaLevelM >= (obj.minAltM ?? -Infinity) &&
@@ -1223,7 +1404,10 @@ export const useGameStore = create<GameStoreState>((set, get) => {
               hit = true;
             }
           } else if (obj.checkKind === 'collectScience') {
-            const keys = Object.keys(get().save.completedScienceKeys);
+            const keys = [
+              ...Object.keys(get().save.completedScienceKeys),
+              ...vessel.parts.flatMap((vp) => vp.storedScience.map((sr) => sr.key)),
+            ];
             const matched = keys.some(
               (k) =>
                 (!obj.targetBodyId || k.includes(`:${obj.targetBodyId}:`)) &&
@@ -1232,6 +1416,38 @@ export const useGameStore = create<GameStoreState>((set, get) => {
             if (matched) hit = true;
           }
 
+          if (hit) anyContractChanged = true;
+          return hit ? { ...obj, completed: true } : obj;
+        });
+
+        const allOutboundDone = firstPassObjs
+          .filter((o) => o.checkKind !== 'returnHome')
+          .every((o) => o.completed);
+        const visitedRequiredBodies = requiredRemoteBodies.every((bid) =>
+          Boolean(vessel.visitedBodies?.includes(bid))
+        );
+
+        let allDone = true;
+        const nextObjs = firstPassObjs.map((obj) => {
+          if (obj.completed) return obj;
+          let hit = false;
+          if (obj.checkKind === 'returnHome') {
+            const hasRescueTargetOnBoard =
+              c.type !== 'rescue' ||
+              vessel.parts.some((vp) =>
+                vp.crewIds.some((cid) => cid.startsWith(`rescue_${c.id}_`))
+              );
+            if (
+              allOutboundDone &&
+              visitedRequiredBodies &&
+              hasRescueTargetOnBoard &&
+              vessel.soiBodyId === 'earth' &&
+              vessel.missionTimeSec > 25 &&
+              (vessel.situation === 'landed' || vessel.situation === 'splashed')
+            ) {
+              hit = true;
+            }
+          }
           if (hit) anyContractChanged = true;
           const finalDone = obj.completed || hit;
           if (!finalDone) allDone = false;
@@ -1349,6 +1565,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       let rescueBonusFunds = 0;
       let rescueBonusSci = 0;
       let rescueBonusRep = 0;
+      const completedSciKeysNow = Object.keys(nextCompletedSci);
       const updatedContractsOnRecovery = save.contracts.map((c) => {
         if (rescuedContractIds.has(c.id)) {
           rescueBonusFunds += c.rewardFunds;
@@ -1359,6 +1576,57 @@ export const useGameStore = create<GameStoreState>((set, get) => {
             status: 'completed' as const,
             objectives: c.objectives.map((o) => ({ ...o, completed: true })),
           };
+        }
+        // 同步核验因本次回收结算样本（nextCompletedSci）或安全返航（returnHome）而全部达成的进行中合同！
+        if (c.status === 'active' && c.type !== 'rescue') {
+          const requiredRemoteBodies = Array.from(
+            new Set(
+              c.objectives
+                .map((o) => o.targetBodyId)
+                .filter((bid): bid is string => Boolean(bid && bid !== 'earth'))
+            )
+          );
+          const firstPassObjs = c.objectives.map((obj) => {
+            if (obj.completed || obj.checkKind === 'returnHome') return obj;
+            let hit = false;
+            if (obj.checkKind === 'collectScience') {
+              hit = completedSciKeysNow.some(
+                (k) =>
+                  (!obj.targetBodyId || k.includes(`:${obj.targetBodyId}:`)) &&
+                  (!obj.targetBiomeId || k.endsWith(`:${obj.targetBiomeId}`))
+              );
+            }
+            return hit ? { ...obj, completed: true } : obj;
+          });
+          const allOutboundDone = firstPassObjs
+            .filter((o) => o.checkKind !== 'returnHome')
+            .every((o) => o.completed);
+          const visitedRequiredBodies = requiredRemoteBodies.every((bid) =>
+            Boolean(vessel.visitedBodies?.includes(bid))
+          );
+
+          let allDone = true;
+          const nextObjs = firstPassObjs.map((obj) => {
+            if (obj.completed) return obj;
+            let hit = false;
+            if (
+              obj.checkKind === 'returnHome' &&
+              allOutboundDone &&
+              visitedRequiredBodies &&
+              vessel.missionTimeSec > 25
+            ) {
+              hit = true;
+            }
+            if (!obj.completed && !hit) allDone = false;
+            return hit ? { ...obj, completed: true } : obj;
+          });
+          if (allDone) {
+            rescueBonusFunds += c.rewardFunds;
+            rescueBonusSci += c.rewardScience;
+            rescueBonusRep += c.rewardReputation;
+            return { ...c, status: 'completed' as const, objectives: nextObjs };
+          }
+          return { ...c, objectives: nextObjs };
         }
         return c;
       });

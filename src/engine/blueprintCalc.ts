@@ -120,7 +120,6 @@ export function findBestAttachmentSnap(opts: {
         const hwY = host.y + hPos.y;
 
         for (const dNode of dragStackNodes) {
-          if (dNode.tier !== hNode.tier) continue;
           const dPos = rotateVec2(dNode.x, dNode.y, rot);
           const dNorm = rotateVec2(dNode.nx, dNode.ny, rot);
 
@@ -132,9 +131,16 @@ export function findBestAttachmentSnap(opts: {
           const curNodeX = opts.cursorX + dPos.x;
           const curNodeY = opts.cursorY + dPos.y;
           const dist = Math.hypot(curNodeX - hwX, curNodeY - hwY);
-          if (dist <= opts.maxSnapDistM && (!bestStack || dist < bestStack.dist)) {
+          if (dist > opts.maxSnapDistM) continue;
+
+          // 优先匹配相同尺寸档位；跨档堆叠（如上面级小真空引擎接一级大级间分离器，或指令舱小顶口接主伞）同样支持 0 缝隙轴向连接！
+          const sameTier =
+            dNode.tier === hNode.tier || Math.abs(dNode.diameter - hNode.diameter) < 0.02;
+          const scoreDist = sameTier ? dist : dist + 0.12;
+
+          if (!bestStack || scoreDist < bestStack.dist) {
             bestStack = {
-              dist,
+              dist: scoreDist,
               cand: {
                 snapType: 'stack',
                 x: Number((hwX - dPos.x).toFixed(6)),
@@ -280,24 +286,9 @@ export function reflowBlueprintConnections(
             const alignedX = parent.x + pOff.x - cOff.x;
             const alignedY = parent.y + pOff.y - cOff.y;
 
-            if (pNode.type === 'stack' && cNode.type === 'stack') {
-              const tierMatch =
-                pNode.tier === cNode.tier || Math.abs(pNode.diameter - cNode.diameter) < 0.02;
-              if (!tierMatch) {
-                const pNorm = rotateVec2(pNode.nx, pNode.ny, parent.rotation);
-                child.x = Number((alignedX + pNorm.x * 0.25).toFixed(6));
-                child.y = Number((alignedY + pNorm.y * 0.25).toFixed(6));
-                child.parentInstanceId = null;
-                child.parentNodeId = undefined;
-                child.attachedNodeId = undefined;
-              } else {
-                child.x = Number(alignedX.toFixed(6));
-                child.y = Number(alignedY.toFixed(6));
-              }
-            } else {
-              child.x = Number(alignedX.toFixed(6));
-              child.y = Number(alignedY.toFixed(6));
-            }
+            // 始终保持已有堆叠父子关系 0.000m 轴向严丝合缝贴合，绝不在调节档位或跨档连接级间发动机时静默切断父子连接！
+            child.x = Number(alignedX.toFixed(6));
+            child.y = Number(alignedY.toFixed(6));
           } else {
             child.parentInstanceId = null;
             child.parentNodeId = undefined;

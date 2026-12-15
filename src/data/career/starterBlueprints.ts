@@ -58,7 +58,15 @@ function buildStackedBlueprint(opts: {
     const host = parts.find((p) => p.instanceId === rad.parentInstanceId);
     if (!host) continue;
     const hostGeo = PART_CATALOG[host.partId].resolve(host.variant);
-    const radGeo = PART_CATALOG[rad.partId].resolve(rad.variant);
+    const radDef = PART_CATALOG[rad.partId];
+    const radGeo = radDef.resolve(rad.variant);
+    const isStageableRadial = Boolean(
+      radGeo.engine ||
+        radDef.capabilities.decoupleForceKN ||
+        radDef.capabilities.isLaunchClamp ||
+        radDef.capabilities.isFairing ||
+        radDef.capabilities.parachute
+    );
     const rx = hostGeo.width / 2 + radGeo.width / 2 - 0.02;
     const ry = host.y + (rad.offsetY ?? 0);
 
@@ -76,8 +84,10 @@ function buildStackedBlueprint(opts: {
       stageIndex: rad.stageIndex,
       initialDeployed: rad.initialDeployed,
     });
-    if (!extraStageMap.has(rad.stageIndex)) extraStageMap.set(rad.stageIndex, []);
-    extraStageMap.get(rad.stageIndex)!.push(`${rad.instanceId}_R`);
+    if (isStageableRadial) {
+      if (!extraStageMap.has(rad.stageIndex)) extraStageMap.set(rad.stageIndex, []);
+      extraStageMap.get(rad.stageIndex)!.push(`${rad.instanceId}_R`);
+    }
 
     if (rad.mirrorBothSides) {
       parts.push({
@@ -94,14 +104,27 @@ function buildStackedBlueprint(opts: {
         stageIndex: rad.stageIndex,
         initialDeployed: rad.initialDeployed,
       });
-      extraStageMap.get(rad.stageIndex)!.push(`${rad.instanceId}_L`);
+      if (isStageableRadial) {
+        extraStageMap.get(rad.stageIndex)!.push(`${rad.instanceId}_L`);
+      }
     }
   }
 
-  const finalStages = opts.stages.map((st, idx) => [
-    ...st,
-    ...(extraStageMap.get(idx) ?? []),
-  ]);
+  const radialBaseIds = new Set((opts.radialAddons ?? []).map((r) => r.instanceId));
+  const finalStages = opts.stages
+    .map((st, idx) => {
+      const merged: string[] = [];
+      for (const sid of st) {
+        if (!radialBaseIds.has(sid) && !merged.includes(sid)) {
+          merged.push(sid);
+        }
+      }
+      for (const rid of extraStageMap.get(idx) ?? []) {
+        if (!merged.includes(rid)) merged.push(rid);
+      }
+      return merged;
+    })
+    .filter((s, _, arr) => s.length > 0 || arr.length === 1);
 
   const rawBp: Blueprint = {
     id: opts.id,
@@ -195,8 +218,9 @@ export const STARTER_BLUEPRINTS: Blueprint[] = [
     name: '群峰·不锈钢超重星舰',
     description: '7.5 米 XXL 巨型两级完全不锈钢复用构型，第一级采用 33 喷管「群峰」集群发动机，起飞尾焰极为壮观，运载能力冠绝太阳系。',
     stackTopToBottom: [
-      { instanceId: 'nose', partId: 'STR-10', variant: { tier: 'XL', coneProfile: 'ogive' }, stageIndex: 2 },
-      { instanceId: 'crew', partId: 'CRW-03', variant: { tier: 'L' }, stageIndex: 2 },
+      { instanceId: 'nose', partId: 'STR-10', variant: { tier: 'L', coneProfile: 'ogive' }, stageIndex: 1 },
+      { instanceId: 'crew', partId: 'CRW-03', variant: { tier: 'L' }, stageIndex: 1 },
+      { instanceId: 'guidance', partId: 'PRB-06', variant: { tier: 'L' }, stageIndex: 1 },
       { instanceId: 'adaptTop', partId: 'TNK-14', variant: { tier: 'XL', topTier: 'L', bottomTier: 'XL', length: 2.0, skin: 'stainless' }, stageIndex: 1 },
       { instanceId: 'shipTank', partId: 'TNK-01', variant: { tier: 'XL', length: 9.0, skin: 'stainless' }, stageIndex: 1 },
       { instanceId: 'shipEng', partId: 'ENG-13', variant: { tier: 'XL' }, stageIndex: 1 },
@@ -208,7 +232,7 @@ export const STARTER_BLUEPRINTS: Blueprint[] = [
       { instanceId: 'gridFin', partId: 'AER-04', variant: { tier: 'R' }, parentInstanceId: 'superTank', offsetY: 6.5, mirrorBothSides: true, stageIndex: 0, initialDeployed: true },
       { instanceId: 'flap', partId: 'AER-06', variant: { tier: 'R' }, parentInstanceId: 'shipTank', offsetY: -2.5, mirrorBothSides: true, stageIndex: 1 },
     ],
-    stages: [['superEng'], ['interDec', 'shipEng'], []],
+    stages: [['superEng'], ['interDec', 'shipEng']],
   }),
 
   // 5. 远航者深空号 — 外太阳系飞掠科学探测器
@@ -254,7 +278,7 @@ export const STARTER_BLUEPRINTS: Blueprint[] = [
       { instanceId: 'wing', partId: 'AER-06', variant: { tier: 'R' }, parentInstanceId: 'jfTank', offsetY: -0.4, mirrorBothSides: true, stageIndex: 0 },
       { instanceId: 'canard', partId: 'AER-08', variant: { tier: 'R' }, parentInstanceId: 'cockpit', offsetY: -0.6, mirrorBothSides: true, stageIndex: 0 },
       { instanceId: 'gearF', partId: 'LND-11', variant: { tier: 'R' }, parentInstanceId: 'intake', offsetY: 0, mirrorBothSides: false, stageIndex: 0, initialDeployed: true },
-      { instanceId: 'gearR', partId: 'LND-11', variant: { tier: 'R' }, parentInstanceId: 'jfTank', offsetY: -1.3, mirrorBothSides: true, stageIndex: 0, initialDeployed: true },
+      { instanceId: 'gearR', partId: 'LND-11', variant: { tier: 'R' }, parentInstanceId: 'jfTank', offsetY: -1.3, mirrorBothSides: false, stageIndex: 0, initialDeployed: true },
     ],
     stages: [['jet']],
   }),
@@ -276,7 +300,7 @@ export const STARTER_BLUEPRINTS: Blueprint[] = [
       { instanceId: 'deltaWing', partId: 'AER-06', variant: { tier: 'R' }, parentInstanceId: 'p2Tank', offsetY: -0.8, mirrorBothSides: true, stageIndex: 0 },
       { instanceId: 'intakeSide', partId: 'AIR-08', variant: { tier: 'R' }, parentInstanceId: 'cabin', offsetY: 0, mirrorBothSides: true, stageIndex: 0 },
       { instanceId: 'gearNose', partId: 'LND-11', variant: { tier: 'R' }, parentInstanceId: 'cockpit', offsetY: -0.8, mirrorBothSides: false, stageIndex: 0, initialDeployed: true },
-      { instanceId: 'gearMain', partId: 'LND-11', variant: { tier: 'R' }, parentInstanceId: 'p2Tank', offsetY: -1.8, mirrorBothSides: true, stageIndex: 0, initialDeployed: true },
+      { instanceId: 'gearMain', partId: 'LND-11', variant: { tier: 'R' }, parentInstanceId: 'p2Tank', offsetY: -1.8, mirrorBothSides: false, stageIndex: 0, initialDeployed: true },
     ],
     stages: [['rapier']],
   }),
@@ -388,6 +412,8 @@ export const STARTER_BLUEPRINTS: Blueprint[] = [
     stackTopToBottom: [
       { instanceId: 'ant', partId: 'COM-06', variant: { tier: 'M' }, stageIndex: 1 },
       { instanceId: 'reactor', partId: 'PWR-15', variant: { tier: 'M' }, stageIndex: 1 },
+      { instanceId: 'adaptML', partId: 'STR-08', variant: { tier: 'L', topTier: 'M', bottomTier: 'L' }, stageIndex: 1 },
+      { instanceId: 'guidance', partId: 'PRB-06', variant: { tier: 'L' }, stageIndex: 1 },
       { instanceId: 'isru', partId: 'RES-05', variant: { tier: 'L' }, stageIndex: 1 },
       { instanceId: 'oreTank', partId: 'RES-04', variant: { tier: 'L' }, stageIndex: 1 },
       { instanceId: 'baseTank', partId: 'TNK-01', variant: { tier: 'L', length: 3.0, skin: 'aluminum' }, stageIndex: 1 },

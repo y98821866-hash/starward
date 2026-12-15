@@ -35,6 +35,9 @@ export interface ManeuverHandleScreenHit {
   handle: 'prograde' | 'retrograde' | 'radialOut' | 'radialIn' | 'center';
   sx: number;
   sy: number;
+  /** 该手柄沿其正方向的屏幕空间单位向量（供手指/鼠标任意角度轨道位置拖拽时做精确点积投影） */
+  ux: number;
+  uy: number;
 }
 
 export interface MapRenderInteractiveTargets {
@@ -278,16 +281,34 @@ export function renderOrbitalMap(
     const isAct = v.id === opts.activeVesselId;
     const isTarget = activeVessel?.targetType === 'vessel' && activeVessel.targetId === v.id;
 
-    // 载具实时轨道（1 级追踪站在生涯模式下隐藏详细预测，除非高于 1 级或沙盒；这里 trackingStationLevel >= 2 显示完整轨道与交会）
+    // 载具实时轨道（生涯 1 级追踪站即可清晰查看实时轨道线与近/远拱点 Ap/Pe；2 级及以上解锁跨天体 SOI 拼接圆锥预测；3 级解锁最近交会点与深空未知异常信标！）
     const showFullOrbit =
-      opts.trackingStationLevel >= 2 &&
       v.situation !== 'prelaunch' &&
       v.situation !== 'landed' &&
       v.situation !== 'splashed';
 
     if (showFullOrbit) {
       const orb = v.orbit ?? stateToOrbit(v.x, v.y, v.vx, v.vy, body, utSec);
-      const pts = sampleOrbitPoints(orb, body, isAct ? 160 : 80);
+      const segments = isAct ? 160 : 80;
+      const pts = sampleOrbitPoints(orb, body, segments);
+      const twoPi = Math.PI * 2;
+      const meanMotion =
+        orb.eccentricity < 1 && Number.isFinite(orb.periodSec) && orb.periodSec > 0
+          ? twoPi / orb.periodSec
+          : 0;
+      const meanAnomalyNow =
+        meanMotion > 0
+          ? orb.meanAnomalyAtEpochRad + meanMotion * (utSec - orb.epochTimeSec)
+          : 0;
+
+      const hypMeanMotion =
+        orb.eccentricity >= 1 && Math.abs(orb.semiMajorAxisM) > 1
+          ? Math.sqrt(body.mu / Math.pow(Math.abs(orb.semiMajorAxisM), 3))
+          : 0;
+      const hypMeanNow =
+        hypMeanMotion > 0
+          ? orb.meanAnomalyAtEpochRad + hypMeanMotion * (utSec - orb.epochTimeSec)
+          : 0;
 
       ctx.save();
       ctx.strokeStyle = isAct
@@ -303,12 +324,31 @@ export function renderOrbitalMap(
         const [sx, sy] = toScreen(bPos.x + ox, bPos.y + oy);
         if (idx === 0) ctx.moveTo(sx, sy);
         else ctx.lineTo(sx, sy);
-        if (isAct && Number.isFinite(orb.periodSec)) {
+        if (isAct && meanMotion > 0) {
+          // sampleOrbitPoints 按偏近点角 E = (idx / segments) * 2π 采样，通过开普勒方程 M = E - e*sin(E) 精确映射点击处的未来到达时刻！
+          const E = (idx / segments) * twoPi;
+          const meanAnomalyPt = E - orb.eccentricity * Math.sin(E);
+          const deltaM = (((meanAnomalyPt - meanAnomalyNow) % twoPi) + twoPi) % twoPi;
           targets.activeOrbitScreenPolyline.push({
             sx,
             sy,
-            utGuessSec: utSec + (idx / pts.length) * orb.periodSec,
+            utGuessSec: utSec + deltaM / meanMotion,
           });
+        } else if (isAct && hypMeanMotion > 0) {
+          // 双曲线飞掠轨道同样计算真近点角 -> 双曲近点角 H -> 未来时刻，支持飞掠月球/行星时点击双曲线创建制动入轨节点！
+          const nuPt = wrapAngleLocal(orb.direction * (Math.atan2(oy, ox) - orb.argOfPeriapsisRad));
+          const factor = Math.sqrt((orb.eccentricity - 1) / (orb.eccentricity + 1)) * Math.tan(nuPt / 2);
+          if (Math.abs(factor) < 0.9999) {
+            const H = 2 * Math.atanh(factor);
+            const mhPt = orb.eccentricity * Math.sinh(H) - H;
+            if (mhPt >= hypMeanNow - 1e-4) {
+              targets.activeOrbitScreenPolyline.push({
+                sx,
+                sy,
+                utGuessSec: utSec + Math.max(5, (mhPt - hypMeanNow) / hypMeanMotion),
+              });
+            }
+          }
         }
       });
       ctx.stroke();
@@ -318,9 +358,12 @@ export function renderOrbitalMap(
         // 绘制近拱点 Pe ▼ 与远拱点 Ap ▲（01 文档 7.4 节）
         drawApsisMarkers(ctx, orb, body, bPos, toScreen, UI_COLORS.accentBlue, opts.lang);
 
-        // 拼接圆锥曲线预测（下一段 SOI 紫色 #B98CFF 点划线）
+        // 拼接圆锥曲线预测（2 级及以上追踪站显示下一段 SOI 紫色 #B98CFF 点划线）
         const targetBodyId = v.targetType === 'body' ? v.targetId : null;
-        const { patch, closestApproach } = predictNextSoiPatch(orb, body, bodyMap, utSec, targetBodyId);
+        const { patch, closestApproach } =
+          opts.trackingStationLevel >= 2
+            ? predictNextSoiPatch(orb, body, bodyMap, utSec, targetBodyId)
+            : { patch: null, closestApproach: undefined };
 
         if (patch && worldPosMap[patch.targetBodyId]) {
           const nextBody = bodyMap[patch.targetBodyId];
@@ -390,6 +433,44 @@ export function renderOrbitalMap(
 
           drawApsisMarkers(ctx, manOrb, body, bPos, toScreen, UI_COLORS.accentAmber, opts.lang);
           drawManeuverGizmo(ctx, orb, v.maneuverNode, body, bPos, toScreen, targets.maneuverHandles);
+
+          // 机动后轨道跨天体 SOI 捕获预测（如地球低轨拉机动节点去月球时实时渲染月球捕获紫线与近月点 Pe！）
+          if (opts.trackingStationLevel >= 2) {
+            const manPatchRes = predictNextSoiPatch(
+              manOrb,
+              body,
+              bodyMap,
+              v.maneuverNode.utSec,
+              targetBodyId
+            );
+            if (manPatchRes.patch && worldPosMap[manPatchRes.patch.targetBodyId]) {
+              const nextBody = bodyMap[manPatchRes.patch.targetBodyId];
+              const nbPos = worldPosMap[manPatchRes.patch.targetBodyId];
+              const nextPts = sampleOrbitPoints(manPatchRes.patch.nextOrbit, nextBody, 110);
+              ctx.save();
+              ctx.strokeStyle = UI_COLORS.orbitNextPatch;
+              ctx.lineWidth = baseLineW;
+              ctx.setLineDash([8, 4, 2, 4]);
+              ctx.beginPath();
+              nextPts.forEach(([nx, ny], idx) => {
+                const [sx, sy] = toScreen(nbPos.x + nx, nbPos.y + ny);
+                if (idx === 0) ctx.moveTo(sx, sy);
+                else ctx.lineTo(sx, sy);
+              });
+              ctx.stroke();
+              ctx.setLineDash([]);
+              ctx.restore();
+              drawApsisMarkers(
+                ctx,
+                manPatchRes.patch.nextOrbit,
+                nextBody,
+                nbPos,
+                toScreen,
+                UI_COLORS.orbitNextPatch,
+                opts.lang
+              );
+            }
+          }
         }
       }
     }
@@ -469,6 +550,13 @@ export function renderOrbitalMap(
   return targets;
 }
 
+function wrapAngleLocal(rad: number): number {
+  let a = rad % (Math.PI * 2);
+  if (a <= -Math.PI) a += Math.PI * 2;
+  if (a > Math.PI) a -= Math.PI * 2;
+  return a;
+}
+
 function drawApsisMarkers(
   ctx: CanvasRenderingContext2D,
   orb: OrbitElements,
@@ -539,11 +627,18 @@ function drawManeuverGizmo(
   const radSy = -st.y / rMag;
 
   const armPx = 38;
-  const handles: { id: ManeuverHandleScreenHit['handle']; dx: number; dy: number; color: string }[] = [
-    { id: 'prograde', dx: proSx * armPx, dy: proSy * armPx, color: UI_COLORS.attitudePrograde },
-    { id: 'retrograde', dx: -proSx * armPx, dy: -proSy * armPx, color: UI_COLORS.attitudePrograde },
-    { id: 'radialOut', dx: radSx * armPx, dy: radSy * armPx, color: UI_COLORS.attitudeRadial },
-    { id: 'radialIn', dx: -radSx * armPx, dy: -radSy * armPx, color: UI_COLORS.attitudeRadial },
+  const handles: {
+    id: ManeuverHandleScreenHit['handle'];
+    dx: number;
+    dy: number;
+    ux: number;
+    uy: number;
+    color: string;
+  }[] = [
+    { id: 'prograde', dx: proSx * armPx, dy: proSy * armPx, ux: proSx, uy: proSy, color: UI_COLORS.attitudePrograde },
+    { id: 'retrograde', dx: -proSx * armPx, dy: -proSy * armPx, ux: -proSx, uy: -proSy, color: UI_COLORS.attitudePrograde },
+    { id: 'radialOut', dx: radSx * armPx, dy: radSy * armPx, ux: radSx, uy: radSy, color: UI_COLORS.attitudeRadial },
+    { id: 'radialIn', dx: -radSx * armPx, dy: -radSy * armPx, ux: -radSx, uy: -radSy, color: UI_COLORS.attitudeRadial },
   ];
 
   ctx.save();
@@ -553,7 +648,7 @@ function drawManeuverGizmo(
   ctx.beginPath();
   ctx.arc(cx, cy, 10, 0, Math.PI * 2);
   ctx.stroke();
-  outHandles.push({ handle: 'center', sx: cx, sy: cy });
+  outHandles.push({ handle: 'center', sx: cx, sy: cy, ux: proSx, uy: proSy });
 
   for (const h of handles) {
     const hx = cx + h.dx;
@@ -587,7 +682,7 @@ function drawManeuverGizmo(
       ctx.fill();
     }
 
-    outHandles.push({ handle: h.id, sx: hx, sy: hy });
+    outHandles.push({ handle: h.id, sx: hx, sy: hy, ux: h.ux, uy: h.uy });
   }
   ctx.restore();
 }

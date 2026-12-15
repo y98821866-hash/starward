@@ -61,10 +61,12 @@ export const SpaceCenterView: React.FC = () => {
   const targetScrollXRef = useRef<number | null>(null);
   const dragStateRef = useRef<{
     active: boolean;
+    pointerId: number | null;
     startX: number;
+    startY: number;
     lastX: number;
     moved: boolean;
-  }>({ active: false, startX: 0, lastX: 0, moved: false });
+  }>({ active: false, pointerId: null, startX: 0, startY: 0, lastX: 0, moved: false });
 
   const [selectedBuilding, setSelectedBuilding] = useState<BuildingId | null>(null);
   const [hoveredBuilding, setHoveredBuilding] = useState<BuildingId | null>(null);
@@ -74,6 +76,7 @@ export const SpaceCenterView: React.FC = () => {
   } | null>(null);
   const [timeOffsetSec, setTimeOffsetSec] = useState<number>(0);
   const [weather, setWeather] = useState<'clear' | 'partlyCloudy' | 'overcast'>('partlyCloudy');
+  const [facilityOverviewOpen, setFacilityOverviewOpen] = useState<boolean>(false);
 
   // 获取发射台上展示的待发火箭蓝图（06 §10：新开生涯存档未保存/发射前发射台空无一物）
   const padBlueprint = useMemo(() => {
@@ -82,6 +85,19 @@ export const SpaceCenterView: React.FC = () => {
       save.savedBlueprints.find((b) => b.id === save.lastPadBlueprintId) ??
       STARTER_BLUEPRINTS.find((b) => b.id === save.lastPadBlueprintId) ??
       editorBlueprint
+    );
+  }, [save.savedBlueprints, save.lastPadBlueprintId, editorBlueprint]);
+
+  // 获取跑道对应的 SPH 飞机蓝图（与 enterBuilding('runway') 保持 100% 一致）
+  const runwayBlueprint = useMemo(() => {
+    return (
+      save.savedBlueprints.find(
+        (b) => b.id === save.lastPadBlueprintId && b.facility === 'sph'
+      ) ??
+      save.savedBlueprints.find((b) => b.facility === 'sph') ??
+      (editorBlueprint.facility === 'sph' ? editorBlueprint : null) ??
+      STARTER_BLUEPRINTS.find((b) => b.facility === 'sph') ??
+      null
     );
   }, [save.savedBlueprints, save.lastPadBlueprintId, editorBlueprint]);
 
@@ -194,9 +210,15 @@ export const SpaceCenterView: React.FC = () => {
       return;
     }
     if (id === 'runway') {
-      const planePreset =
-        STARTER_BLUEPRINTS.find((b) => b.facility === 'sph') ?? editorBlueprint;
-      loadBlueprintIntoEditor(planePreset, 'sph');
+      const userSph =
+        save.savedBlueprints.find(
+          (b) => b.id === save.lastPadBlueprintId && b.facility === 'sph'
+        ) ??
+        save.savedBlueprints.find((b) => b.facility === 'sph') ??
+        (editorBlueprint.facility === 'sph' ? editorBlueprint : null) ??
+        STARTER_BLUEPRINTS.find((b) => b.facility === 'sph') ??
+        editorBlueprint;
+      loadBlueprintIntoEditor(userSph, 'sph');
       useGameStore.getState().launchFromEditor();
       return;
     }
@@ -218,11 +240,14 @@ export const SpaceCenterView: React.FC = () => {
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (dragStateRef.current.active && dragStateRef.current.pointerId !== null) return;
     targetScrollXRef.current = null;
     velXRef.current = 0;
     dragStateRef.current = {
       active: true,
+      pointerId: e.pointerId,
       startX: e.clientX,
+      startY: e.clientY,
       lastX: e.clientX,
       moved: false,
     };
@@ -234,13 +259,21 @@ export const SpaceCenterView: React.FC = () => {
     const ly = e.clientY - rect.top;
 
     if (dragStateRef.current.active) {
+      if (dragStateRef.current.pointerId !== e.pointerId) return;
       const dx = e.clientX - dragStateRef.current.lastX;
       dragStateRef.current.lastX = e.clientX;
-      if (Math.abs(e.clientX - dragStateRef.current.startX) > 7) {
+      if (
+        Math.hypot(
+          e.clientX - dragStateRef.current.startX,
+          e.clientY - dragStateRef.current.startY
+        ) > 14
+      ) {
         dragStateRef.current.moved = true;
       }
-      scrollXRef.current -= dx;
-      velXRef.current = -dx * 0.85;
+      if (dragStateRef.current.moved) {
+        scrollXRef.current -= dx;
+        velXRef.current = -dx * 0.85;
+      }
       return;
     }
 
@@ -255,8 +288,12 @@ export const SpaceCenterView: React.FC = () => {
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (dragStateRef.current.pointerId !== null && dragStateRef.current.pointerId !== e.pointerId) {
+      return;
+    }
     const wasMoved = dragStateRef.current.moved;
     dragStateRef.current.active = false;
+    dragStateRef.current.pointerId = null;
     if (wasMoved) return;
 
     const rect = e.currentTarget.getBoundingClientRect();
@@ -271,10 +308,10 @@ export const SpaceCenterView: React.FC = () => {
     );
     if (hit) {
       audioEngine.playUiClick();
-      if (selectedBuilding === hit.id) {
+      setSelectedBuilding(hit.id);
+      // 发射台与跑道点击先弹详情/升级确认卡防误触扣费发射；其余 7 座建筑单击画布直接一步进入（同时保留底部升级卡）！
+      if (hit.id !== 'launchpad' && hit.id !== 'runway') {
         enterBuilding(hit.id);
-      } else {
-        setSelectedBuilding(hit.id);
       }
     } else {
       setSelectedBuilding(null);
@@ -470,6 +507,27 @@ export const SpaceCenterView: React.FC = () => {
             </div>
           )}
 
+          {isCareer && (
+            <button
+              type="button"
+              className="sw-btn"
+              onClick={() => {
+                audioEngine.playUiClick();
+                setFacilityOverviewOpen(true);
+              }}
+              style={{
+                minHeight: 44,
+                padding: '0 10px',
+                borderColor: 'rgba(232, 198, 106, 0.55)',
+                color: UI_COLORS.milestoneGold,
+                fontSize: 12.5,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <span>{lang === 'zh' ? '设施升级' : 'Facilities'}</span>
+            </button>
+          )}
+
           <button
             type="button"
             className="sw-btn sw-btn-primary"
@@ -499,8 +557,8 @@ export const SpaceCenterView: React.FC = () => {
         </div>
       </header>
 
-      {/* 选中建筑悬浮详情与升级卡 */}
-      {selectedBuilding && selSpec && selLvlSpec && (
+      {/* 选中建筑悬浮详情与升级卡（打开模态大厅时自动收起防止毛玻璃重影） */}
+      {selectedBuilding && selSpec && selLvlSpec && !activeModal && !facilityOverviewOpen && (
         <div
           className="sw-glass-panel sw-dialog-anim"
           style={{
@@ -563,7 +621,7 @@ export const SpaceCenterView: React.FC = () => {
               onClick={() => enterBuilding(selectedBuilding)}
             >
               <span>
-                {selectedBuilding === 'launchpad' || selectedBuilding === 'runway'
+                {selectedBuilding === 'launchpad'
                   ? padBlueprint
                     ? lang === 'zh'
                       ? `立即发射 (${padBlueprint.name})`
@@ -571,9 +629,17 @@ export const SpaceCenterView: React.FC = () => {
                     : lang === 'zh'
                       ? '部署并立即发射'
                       : 'Deploy & Launch'
-                  : lang === 'zh'
-                    ? `进入${selSpec.nameZh}`
-                    : `Open ${selSpec.nameEn}`}
+                  : selectedBuilding === 'runway'
+                    ? runwayBlueprint
+                      ? lang === 'zh'
+                        ? `跑道起飞 (${runwayBlueprint.name})`
+                        : `Takeoff (${runwayBlueprint.name})`
+                      : lang === 'zh'
+                        ? '部署并跑道起飞'
+                        : 'Deploy & Takeoff'
+                    : lang === 'zh'
+                      ? `进入${selSpec.nameZh}`
+                      : `Open ${selSpec.nameEn}`}
               </span>
             </button>
 
@@ -640,13 +706,13 @@ export const SpaceCenterView: React.FC = () => {
               key={bId}
               type="button"
               onClick={() => {
-                if (selectedBuilding === bId) {
-                  enterBuilding(bId);
+                focusBuildingOnPanorama(bId);
+                if (bId === 'launchpad' || bId === 'runway') {
+                  if (selectedBuilding === bId) enterBuilding(bId);
                 } else {
-                  focusBuildingOnPanorama(bId);
+                  enterBuilding(bId);
                 }
               }}
-              onDoubleClick={() => enterBuilding(bId)}
               style={{
                 flex: '1 0 auto',
                 minHeight: 46,
@@ -671,10 +737,7 @@ export const SpaceCenterView: React.FC = () => {
                 {lang === 'zh' ? spec.nameZh : spec.nameEn.split(' ')[0]}
               </span>
               <span style={{ fontSize: 10.5, color: UI_COLORS.milestoneGold }}>
-                Lv.{lvl}{' '}
-                <span style={{ color: UI_COLORS.textSecondary }}>
-                  {isSel ? (lang === 'zh' ? '· 再点进入' : '· Tap Enter') : ''}
-                </span>
+                Lv.{lvl}
               </span>
               {activeContractBadge > 0 && (
                 <span
@@ -719,6 +782,187 @@ export const SpaceCenterView: React.FC = () => {
       )}
       {activeModal === 'trackingStation' && (
         <TrackingStationModal lang={lang} onClose={() => setSpaceCenterModal(null)} />
+      )}
+
+      {/* 生涯 9 大设施等级与一键升级总览模态窗 */}
+      {isCareer && facilityOverviewOpen && (
+        <ModalDialog
+          open
+          title={
+            lang === 'zh'
+              ? `赤道星港 · 9 大设施等级与扩建总览 (可用资金: ${Math.round(save.funds).toLocaleString()})`
+              : `Spaceport Facilities Upgrade (Funds: ${Math.round(save.funds).toLocaleString()})`
+          }
+          width={880}
+          onClose={() => setFacilityOverviewOpen(false)}
+        >
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(256px, 1fr))',
+              gap: 12,
+            }}
+          >
+            {BUILDING_LAYOUT_ORDER.map((bId) => {
+              const spec = BUILDING_SPECS[bId];
+              const lvl = save.buildings[bId];
+              const curSpec = spec.levels[lvl];
+              const nxtSpec = lvl < 3 ? spec.levels[(lvl + 1) as 2 | 3] : null;
+              const canAfford = nxtSpec ? save.funds >= nxtSpec.upgradeCostFunds : false;
+              return (
+                <div
+                  key={bId}
+                  style={{
+                    padding: 14,
+                    borderRadius: 12,
+                    backgroundColor: 'rgba(13, 22, 38, 0.86)',
+                    border: `1px solid ${lvl >= 3 ? UI_COLORS.milestoneGold : UI_COLORS.border}`,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                  }}
+                >
+                  <div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <strong style={{ fontSize: 15.5 }}>
+                        {lang === 'zh' ? spec.nameZh : spec.nameEn}
+                      </strong>
+                      <span style={{ fontSize: 12, fontWeight: 700, color: UI_COLORS.milestoneGold }}>
+                        Lv.{lvl} / 3
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 12, color: UI_COLORS.accentBlue, marginTop: 3 }}>
+                      {lang === 'zh' ? curSpec.limitSummaryZh : curSpec.limitSummaryEn}
+                    </div>
+                    {nxtSpec && (
+                      <div style={{ fontSize: 11.5, color: UI_COLORS.textSecondary, marginTop: 6 }}>
+                        {lang === 'zh' ? `下一级: ${nxtSpec.limitSummaryZh}` : `Next: ${nxtSpec.limitSummaryEn}`}
+                      </div>
+                    )}
+                  </div>
+                  {nxtSpec ? (
+                    <button
+                      type="button"
+                      className="sw-btn"
+                      disabled={!canAfford}
+                      onClick={() => {
+                        const ok = upgradeBuilding(bId);
+                        if (ok) {
+                          setUpgradingAnim({ id: bId, startedAt: performance.now() });
+                        }
+                      }}
+                      style={{
+                        width: '100%',
+                        minHeight: 44,
+                        borderColor: UI_COLORS.milestoneGold,
+                        color: UI_COLORS.milestoneGold,
+                        backgroundColor: 'rgba(232, 198, 106, 0.14)',
+                        opacity: canAfford ? 1 : 0.5,
+                      }}
+                    >
+                      <CurrencyIcon kind="funds" size={15} />
+                      <span>
+                        {lang === 'zh'
+                          ? `扩建至 Lv.${lvl + 1} (${nxtSpec.upgradeCostFunds.toLocaleString()})`
+                          : `Upgrade Lv.${lvl + 1} (${nxtSpec.upgradeCostFunds.toLocaleString()})`}
+                      </span>
+                    </button>
+                  ) : (
+                    <div
+                      style={{
+                        minHeight: 40,
+                        borderRadius: 8,
+                        backgroundColor: 'rgba(232, 198, 106, 0.12)',
+                        color: UI_COLORS.milestoneGold,
+                        fontSize: 12,
+                        fontWeight: 700,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      {lang === 'zh' ? '已达最高等级 Lv.3' : 'Max Level Reached'}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </ModalDialog>
+      )}
+    </div>
+  );
+};
+
+/** 设施模态大厅底部的生涯建筑等级状态与快捷升级栏 */
+const FacilityUpgradeFooterButton: React.FC<{
+  buildingId: BuildingId;
+  lang: 'zh' | 'en';
+}> = ({ buildingId, lang }) => {
+  const save = useGameStore((s) => s.save);
+  const upgradeBuilding = useGameStore((s) => s.upgradeBuilding);
+  if (save.mode !== 'career') return null;
+
+  const spec = BUILDING_SPECS[buildingId];
+  const lvl = save.buildings[buildingId];
+  const curSpec = spec.levels[lvl];
+  const nextSpec = lvl < 3 ? spec.levels[(lvl + 1) as 2 | 3] : null;
+  const canAfford = nextSpec ? save.funds >= nextSpec.upgradeCostFunds : false;
+
+  return (
+    <div
+      style={{
+        width: '100%',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 12,
+        flexWrap: 'wrap',
+        borderTop: `1px solid ${UI_COLORS.border}`,
+        paddingTop: 10,
+      }}
+    >
+      <div style={{ fontSize: 12.5, color: UI_COLORS.textSecondary }}>
+        <strong style={{ color: UI_COLORS.milestoneGold }}>
+          {lang === 'zh' ? `${spec.nameZh} Lv.${lvl}` : `${spec.nameEn} Lv.${lvl}`}
+        </strong>
+        {' · '}
+        <span>{lang === 'zh' ? curSpec.limitSummaryZh : curSpec.limitSummaryEn}</span>
+        {nextSpec && (
+          <span style={{ color: UI_COLORS.accentBlue }}>
+            {lang === 'zh'
+              ? `  →  下一级: ${nextSpec.limitSummaryZh}`
+              : `  →  Next: ${nextSpec.limitSummaryEn}`}
+          </span>
+        )}
+      </div>
+
+      {nextSpec ? (
+        <button
+          type="button"
+          className="sw-btn"
+          disabled={!canAfford}
+          onClick={() => upgradeBuilding(buildingId)}
+          style={{
+            minHeight: 44,
+            borderColor: UI_COLORS.milestoneGold,
+            color: UI_COLORS.milestoneGold,
+            backgroundColor: 'rgba(232, 198, 106, 0.14)',
+            opacity: canAfford ? 1 : 0.55,
+          }}
+        >
+          <CurrencyIcon kind="funds" size={16} />
+          <span>
+            {lang === 'zh'
+              ? `升级至 Lv.${lvl + 1} (${nextSpec.upgradeCostFunds.toLocaleString()})`
+              : `Upgrade Lv.${lvl + 1} (${nextSpec.upgradeCostFunds.toLocaleString()})`}
+          </span>
+        </button>
+      ) : (
+        <span style={{ fontSize: 12, fontWeight: 700, color: UI_COLORS.milestoneGold }}>
+          {lang === 'zh' ? '★ 已达最高等级 Lv.3' : '★ Max Level Lv.3'}
+        </span>
       )}
     </div>
   );
@@ -767,6 +1011,7 @@ const RndTechTreeModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }> = (
       }
       width={1140}
       onClose={onClose}
+      footer={<FacilityUpgradeFooterButton buildingId="rnd" lang={lang} />}
     >
       <div
         style={{
@@ -1117,6 +1362,7 @@ const MissionControlModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }> 
       }
       width={880}
       onClose={onClose}
+      footer={<FacilityUpgradeFooterButton buildingId="missionControl" lang={lang} />}
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
@@ -1456,6 +1702,7 @@ const AstronautComplexModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }
       }
       width={940}
       onClose={onClose}
+      footer={<FacilityUpgradeFooterButton buildingId="astronautComplex" lang={lang} />}
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
         <div>
@@ -1648,6 +1895,7 @@ const ArchivesCodexModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }> =
       }
       width={1020}
       onClose={onClose}
+      footer={<FacilityUpgradeFooterButton buildingId="archives" lang={lang} />}
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <SegmentedSelect
@@ -2035,6 +2283,7 @@ const TrackingStationModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }>
       }
       width={780}
       onClose={onClose}
+      footer={<FacilityUpgradeFooterButton buildingId="trackingStation" lang={lang} />}
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         {save.vessels.length === 0 ? (

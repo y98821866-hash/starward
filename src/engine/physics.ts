@@ -294,12 +294,16 @@ export function spawnVesselFromBlueprint(opts: {
   const surfaceR = opts.body.radiusM + Math.max(opts.body.seaLevelM ?? -Infinity, elev);
 
   const hasCrew = flightParts.some((p) => p.crewIds.length > 0 || (opts.partCatalog[p.partId]?.capabilities.crewCapacity ?? 0) > 0);
+  const hasDrivenWheel = flightParts.some((p) => Boolean(opts.partCatalog[p.partId]?.capabilities.landingGear?.isDrivenWheel));
+  const initialAngle = opts.horizontalRunway ? theta - Math.PI / 2 : theta;
   const category =
     opts.blueprint.facility === 'sph'
       ? 'plane'
-      : hasCrew
-        ? 'ship'
-        : 'probe';
+      : hasDrivenWheel
+        ? 'rover'
+        : hasCrew
+          ? 'ship'
+          : 'probe';
 
   const vessel: VesselData = {
     id: `vessel_${vesselIdSeq++}_${Date.now().toString(36)}`,
@@ -310,7 +314,7 @@ export function spawnVesselFromBlueprint(opts: {
     y: 0,
     vx: 0,
     vy: 0,
-    angle: opts.horizontalRunway ? theta + Math.PI / 2 : theta,
+    angle: initialAngle,
     angularVel: 0,
     landedAngleRad: theta,
     situation: 'prelaunch',
@@ -321,10 +325,12 @@ export function spawnVesselFromBlueprint(opts: {
     targetType: null,
     throttle: 0,
     sasMode: 'stability',
+    sasTargetAngle: initialAngle,
+    visitedBodies: [opts.body.id],
     rcsEnabled: false,
     lightsEnabled: false,
     gearDeployed: Boolean(opts.horizontalRunway),
-    brakesEnabled: Boolean(opts.horizontalRunway),
+    brakesEnabled: false,
     currentStageCursor: 0,
     stages: opts.blueprint.stages.map((s) => [...s]),
     parts: flightParts,
@@ -485,8 +491,14 @@ export function splitDisconnectedSubvessels(
 
     recenterVesselToCoM(sub, partCatalog, true);
     const dvScale = 1 / Math.max(100, sub.totalMassKg);
-    sub.vx += (rightX * impX + fwdX * impY) * dvScale;
-    sub.vy += (rightY * impX + fwdY * impY) * dvScale;
+    const worldImpX = rightX * impX + fwdX * impY;
+    const worldImpY = rightY * impX + fwdY * impY;
+    sub.vx += worldImpX * dvScale;
+    sub.vy += worldImpY * dvScale;
+    // 牛顿第三定律：对主船施加等大反向分离冲量，确保无论自底向上还是自顶向下拼装，上下两级都干净分离拉开安全距离！
+    const primaryScale = 1 / Math.max(100, vessel.totalMassKg);
+    vessel.vx -= worldImpX * primaryScale;
+    vessel.vy -= worldImpY * primaryScale;
     spawned.push(sub);
   }
 
@@ -560,16 +572,82 @@ export function triggerNextStage(
     }
 
     if (def.capabilities.decoupleForceKN && def.capabilities.decoupleForceKN > 0) {
-      // 断开分离器与父零件的连接
-      const impulseNs = def.capabilities.decoupleForceKN * 15; // N*s 冲量
-      if (def.capabilities.isRadialDecoupler) {
-        const dirX = p.localX >= 0 ? 1 : -1;
-        p.parentInstanceId = null;
-        decoupleImpulseMap.set(p.instanceId, { ix: dirX * impulseNs, iy: -impulseNs * 0.2 });
+      // 纯载荷蛤壳整流罩（DEC-04）仅抛离罩体自身，不切分主轴父子连接
+      if (def.id === 'DEC-04' || def.capabilities.isFairing) {
+        // 已在上方处理 fairingJettisoned
       } else {
-        // 堆叠分离器：断开连接并向下推开下面级，向上轻推上面级
-        p.parentInstanceId = null;
-        decoupleImpulseMap.set(p.instanceId, { ix: 0, iy: -impulseNs });
+        // 无向连接图双向切割：无论自顶向下还是自底向上拼装，始终断开分离器连向主控舱（isCommand || isProbe / 上面级）的那条边，让分离器随被抛弃级脱落！
+        const impulseNs = def.capabilities.decoupleForceKN * 15; // N*s 冲量
+        const partById = new Map(vessel.parts.map((vp) => [vp.instanceId, vp]));
+        const neighbors: string[] = [];
+        if (p.parentInstanceId && partById.has(p.parentInstanceId)) {
+          neighbors.push(p.parentInstanceId);
+        }
+        for (const ch of vessel.parts) {
+          if (ch.parentInstanceId === p.instanceId && !neighbors.includes(ch.instanceId)) {
+            neighbors.push(ch.instanceId);
+          }
+        }
+
+        const scoreBranchFromNeighbor = (startId: string): number => {
+          let score = 0;
+          let sumY = 0;
+          let count = 0;
+          const visited = new Set<string>([p.instanceId, startId]);
+          const q = [startId];
+          while (q.length > 0) {
+            const cid = q.shift()!;
+            const cp = partById.get(cid);
+            if (!cp) continue;
+            const cDef = partCatalog[cp.partId];
+            if (cDef?.capabilities.isCommand) score += 10_000 + cp.crewIds.length * 500;
+            if (cDef?.capabilities.isProbe) score += 4_000;
+            sumY += cp.localY;
+            count++;
+            if (cp.parentInstanceId && partById.has(cp.parentInstanceId) && !visited.has(cp.parentInstanceId)) {
+              visited.add(cp.parentInstanceId);
+              q.push(cp.parentInstanceId);
+            }
+            for (const other of vessel.parts) {
+              if (other.parentInstanceId === cid && !visited.has(other.instanceId)) {
+                visited.add(other.instanceId);
+                q.push(other.instanceId);
+              }
+            }
+          }
+          const avgY = count > 0 ? sumY / count : 0;
+          return score + avgY * 0.5 + count * 0.01;
+        };
+
+        let primaryNeighborId: string | null = null;
+        let bestScore = -Infinity;
+        for (const nb of neighbors) {
+          const sc = scoreBranchFromNeighbor(nb);
+          if (sc > bestScore) {
+            bestScore = sc;
+            primaryNeighborId = nb;
+          }
+        }
+
+        if (primaryNeighborId) {
+          if (p.parentInstanceId === primaryNeighborId) {
+            p.parentInstanceId = null;
+          }
+          for (const ch of vessel.parts) {
+            if (ch.instanceId === primaryNeighborId && ch.parentInstanceId === p.instanceId) {
+              ch.parentInstanceId = null;
+            }
+          }
+        } else {
+          p.parentInstanceId = null;
+        }
+
+        if (def.capabilities.isRadialDecoupler) {
+          const dirX = p.localX >= 0 ? 1 : -1;
+          decoupleImpulseMap.set(p.instanceId, { ix: dirX * impulseNs, iy: -impulseNs * 0.2 });
+        } else {
+          decoupleImpulseMap.set(p.instanceId, { ix: 0, iy: -impulseNs });
+        }
       }
     }
 
@@ -593,6 +671,7 @@ export function triggerNextStage(
     (result.activatedEngines.length > 0 || result.releasedClamps)
   ) {
     vessel.situation = 'flying';
+    vessel.brakesEnabled = false;
     vessel.onRails = false;
   }
 
@@ -941,22 +1020,83 @@ export function stepFlightWorld(opts: {
       v.parts.some((p) => p.engineActive && opts.partCatalog[p.partId]?.family === 'SRB' && (p.resources.solidFuel ?? 0) > 0);
     const nearSolarCorona = (body.kind === 'star' || body.id === 'sun') && rCenter < body.radiusM * 5.5;
 
+    let peakTerrainM = 0;
+    for (const bm of body.biomes) {
+      if (bm.maxElevationM > peakTerrainM) peakTerrainM = bm.maxElevationM;
+    }
+    for (const lm of body.landmarks) {
+      if (!lm.silhouettePoints) continue;
+      for (const sp of lm.silhouettePoints) {
+        if (sp.elevationM > peakTerrainM) peakTerrainM = sp.elevationM;
+      }
+    }
+    const safeMinRailsAlt =
+      atmoTop > 0
+        ? atmoTop + 250
+        : Math.max(peakTerrainM + 2_500, body.radiusM * 0.018, 6_000);
     const canGoOnRails =
       !anyThrusting &&
       !nearSolarCorona &&
-      rCenter - body.radiusM > Math.max(atmoTop + 200, 2000) &&
+      rCenter - body.radiusM > safeMinRailsAlt &&
       (opts.timeWarp >= 5 || !isActive);
 
     if (canGoOnRails) {
+      const tPrev = opts.utSec - dt;
       if (!v.onRails || !v.orbit) {
-        v.orbit = stateToOrbit(v.x, v.y, v.vx, v.vy, body, opts.utSec - dt);
+        v.orbit = stateToOrbit(v.x, v.y, v.vx, v.vy, body, tPrev);
         v.onRails = true;
       }
-      const st = orbitToState(v.orbit, body.mu, opts.utSec);
-      v.x = st.x;
-      v.y = st.y;
-      v.vx = st.vx;
-      v.vy = st.vy;
+
+      // 防穿地核 & 防高倍时间加速瞬移进稠密大气或高山：检测本步或近拱点是否跌破安全轨道高度
+      const stEnd = orbitToState(v.orbit, body.mu, opts.utSec);
+      const rEnd = Math.hypot(stEnd.x, stEnd.y);
+      const passedPeriapsisInStep =
+        v.x * v.vx + v.y * v.vy < 0 && stEnd.x * stEnd.vx + stEnd.y * stEnd.vy >= 0;
+
+      if (!isActive && v.category === 'debris') {
+        const debrisDestroyAlt =
+          atmoTop > 0
+            ? atmoTop * 0.45
+            : Math.max(0, opts.sampleElevationFn(body, Math.atan2(stEnd.y, stEnd.x)));
+        const hitDebrisFloor =
+          rEnd <= body.radiusM + debrisDestroyAlt ||
+          (passedPeriapsisInStep && v.orbit.periapsisAltM <= Math.max(atmoTop * 0.45, 50));
+        if (hitDebrisFloor) {
+          // 后台无控太空垃圾坠入浓密大气或撞击地表时直接清理销毁，绝不在地核内幽灵公转
+          v.parts = [];
+          continue;
+        }
+      }
+
+      const safeWakeR = body.radiusM + safeMinRailsAlt;
+      const crossedLowBoundary =
+        v.orbit.periapsisAltM < safeMinRailsAlt &&
+        (rEnd <= safeWakeR || passedPeriapsisInStep);
+
+      if (crossedLowBoundary && isActive) {
+        // 二分法精确裁剪到触达大气层顶（或无大气天体最高山峰安全边界）的时刻，平滑移交刚体物理！
+        let lo = tPrev;
+        let hi = opts.utSec;
+        for (let b = 0; b < 14; b++) {
+          const mid = 0.5 * (lo + hi);
+          const sm = orbitToState(v.orbit, body.mu, mid);
+          if (Math.hypot(sm.x, sm.y) > safeWakeR) lo = mid;
+          else hi = mid;
+        }
+        const wakeSt = orbitToState(v.orbit, body.mu, lo);
+        v.x = wakeSt.x;
+        v.y = wakeSt.y;
+        v.vx = wakeSt.vx;
+        v.vy = wakeSt.vy;
+        v.onRails = false;
+        updateTelemetryAndSituation(v, body, opts.sampleElevationFn, opts.utSec);
+        continue;
+      }
+
+      v.x = stEnd.x;
+      v.y = stEnd.y;
+      v.vx = stEnd.vx;
+      v.vy = stEnd.vy;
       v.angularVel = 0;
       updateTelemetryAndSituation(v, body, opts.sampleElevationFn, opts.utSec);
       stepPartAnimationsAndPower(
@@ -1041,8 +1181,12 @@ function partCatalogHasFuel(
   const def = catalog[part.partId];
   const eng = def?.resolve(part.variant).engine;
   if (!eng) return false;
+  const pools = buildFuelPoolForEngines(vessel, catalog);
+  const pool = def?.family === 'SRB' ? [part] : (pools.get(part.instanceId) ?? vessel.parts);
   for (const rk of Object.keys(eng.propellants) as ResourceType[]) {
-    const total = vessel.parts.reduce((acc, p) => acc + (p.resources[rk] ?? 0), 0);
+    if (rk === 'intakeAir') continue;
+    const src = rk === 'electric' ? vessel.parts : pool;
+    const total = src.reduce((acc, p) => acc + (p.resources[rk] ?? 0), 0);
     if (total <= 0.001) return false;
   }
   return true;
@@ -1416,16 +1560,28 @@ function consumeResourceFromPool(
   rType: ResourceType,
   amountNeeded: number
 ): number {
-  let rem = amountNeeded;
+  if (amountNeeded <= 1e-9) return 0;
+  let totalAvail = 0;
   for (const p of pool) {
     const cur = p.resources[rType] ?? 0;
-    if (cur <= 0) continue;
-    const take = Math.min(cur, rem);
-    p.resources[rType] = cur - take;
-    rem -= take;
-    if (rem <= 1e-8) break;
+    if (cur > 1e-9) totalAvail += cur;
   }
-  return amountNeeded - rem;
+  if (totalAvail <= 1e-9) return 0;
+  if (totalAvail <= amountNeeded) {
+    for (const p of pool) {
+      if ((p.resources[rType] ?? 0) > 0) p.resources[rType] = 0;
+    }
+    return totalAvail;
+  }
+  // 按燃料池内各贮箱当前剩余储量等比同步抽取，彻底保证并联对称助推器左右严格等重、质心 CoM 零偏斜！
+  const drainFraction = amountNeeded / totalAvail;
+  for (const p of pool) {
+    const cur = p.resources[rType] ?? 0;
+    if (cur > 1e-9) {
+      p.resources[rType] = cur * (1 - drainFraction);
+    }
+  }
+  return amountNeeded;
 }
 
 function stepRigidBodySubstep(opts: {
@@ -1486,16 +1642,24 @@ function stepRigidBodySubstep(opts: {
     }
   }
 
-  // SAS 自动姿态控制计算 steerCmd
+  // SAS 自动姿态控制计算 steerCmd（stability 模式实时记忆手动操纵后的目标锁定角，杜绝重力转弯松手后低头漂移！）
   let steerCmd = v.controllable ? opts.steerInput : 0;
-  if (v.controllable && Math.abs(steerCmd) < 0.02 && v.sasMode !== 'off') {
+  if (Math.abs(steerCmd) >= 0.02 || v.sasMode !== 'stability') {
+    v.sasTargetAngle = v.angle;
+  }
+  if (Math.abs(steerCmd) < 0.02 && v.controllable && v.sasMode !== 'off') {
     let targetAngle: number | null = null;
     const useSurfRef = altSea < (body.atmosphere?.heightM ?? 0) * 0.5 && airSpeed > 5;
     const refVx = useSurfRef ? relVx : v.vx;
     const refVy = useSurfRef ? relVy : v.vy;
     const refSpeed = Math.hypot(refVx, refVy);
 
-    if (v.sasMode === 'prograde' && refSpeed > 1) {
+    if (v.sasMode === 'stability') {
+      if (v.sasTargetAngle === undefined || Math.abs(v.angularVel) > 1.8) {
+        v.sasTargetAngle = v.angle;
+      }
+      targetAngle = v.sasTargetAngle;
+    } else if (v.sasMode === 'prograde' && refSpeed > 1) {
       targetAngle = Math.atan2(refVy, refVx);
     } else if (v.sasMode === 'retrograde' && refSpeed > 1) {
       targetAngle = wrapAnglePi(Math.atan2(refVy, refVx) + Math.PI);
@@ -1564,11 +1728,12 @@ function stepRigidBodySubstep(opts: {
     if (!def || p.broken) continue;
     const geo = def.resolve(p.variant);
 
-    // 反作用轮控制力矩
+    // 反作用轮控制力矩（大质量火箭自动匹配基础姿态飞轮增益，保证关机在轨调姿依然跟手不迟钝）
     if (def.capabilities.reactionWheelTorqueKNm && v.controllable) {
       const hasEc = v.parts.some((bp) => (bp.resources.electric ?? 0) > 0.01);
       if (hasEc) {
-        torque += steerCmd * def.capabilities.reactionWheelTorqueKNm * 1000;
+        const massAssist = Math.max(1, Math.min(18, Math.sqrt(totalMassKg / 8_000)));
+        torque += steerCmd * def.capabilities.reactionWheelTorqueKNm * 1000 * massAssist;
       }
     }
 
@@ -1651,18 +1816,21 @@ function stepRigidBodySubstep(opts: {
       const actualThrustN = desiredThrustN * availFraction;
 
       const maxGimbalRad = (eng.gimbalMaxDeg * Math.PI) / 180;
-      p.gimbalAngleRad = -steerCmd * maxGimbalRad;
+      const nozzleY = p.localY + eng.nozzleOffsetYM;
+      // 推式尾部发动机 (nozzleY <= 0) 逆时针转向 (steerCmd > 0) 需将尾焰左摆、推力右偏 (+right)；若在质心上方 (nozzleY > 0) 则自动反转万向节偏转符号！
+      const gimbalSign = nozzleY > 0.05 ? -1 : 1;
+      p.gimbalAngleRad = gimbalSign * steerCmd * maxGimbalRad;
 
-      const thrustWorldAngle = v.angle + p.localRotation - p.gimbalAngleRad;
+      const deltaAngle = p.localRotation - p.gimbalAngleRad;
+      const thrustWorldAngle = v.angle + deltaAngle;
       const tx = Math.cos(thrustWorldAngle) * actualThrustN;
       const ty = Math.sin(thrustWorldAngle) * actualThrustN;
       forceNonGravX += tx;
       forceNonGravY += ty;
 
-      // 力矩 tau = r_local x F_local
-      const fLocalRight = Math.sin(p.localRotation - p.gimbalAngleRad) * actualThrustN;
-      const fLocalUp = Math.cos(p.localRotation - p.gimbalAngleRad) * actualThrustN;
-      const nozzleY = p.localY + eng.nozzleOffsetYM;
+      // 右手船体正交基 (right, fwd)：thrustWorld = cos(delta)*fwd - sin(delta)*right -> fLocalRight = -sin(delta)*F
+      const fLocalRight = -Math.sin(deltaAngle) * actualThrustN;
+      const fLocalUp = Math.cos(deltaAngle) * actualThrustN;
       torque += p.localX * fLocalUp - nozzleY * fLocalRight;
     }
   }
@@ -1778,19 +1946,27 @@ function stepRigidBodySubstep(opts: {
         cd += 6.5 * p.deployProgress;
       }
 
-      // 降落伞状态机与巨大伞阻力
+      // 降落伞状态机、2.0s 二次曲线平滑充气缓冲（杜绝瞬开百 G 过载）与真实伞衣气动阻力
       if (def.capabilities.parachute) {
         const ch = def.capabilities.parachute;
         if (p.chuteState === 'armed' && atmo.pressureAtm >= ch.semiDeployPressureAtm) {
           p.chuteState = 'semi';
+          p.deployProgress = Math.max(p.deployProgress, 0.08);
         }
         if (p.chuteState === 'semi' && altGround <= ch.fullDeployAltitudeM) {
           p.chuteState = 'full';
         }
         if (p.chuteState === 'semi') {
-          cd += ch.canopyDiameterM * 1.8;
+          p.deployProgress = Math.min(0.32, p.deployProgress + dt / 1.0);
+          const canopyArea = Math.PI * 0.25 * ch.canopyDiameterM * ch.canopyDiameterM;
+          // 高空束口半开保持 ~55 m/s 稳健下降，既充分消减再入高速又不致在平流层飘荡过久
+          cd += (canopyArea * 0.038 * Math.max(0.15, p.deployProgress / 0.32)) / 0.42;
         } else if (p.chuteState === 'full') {
-          cd += ch.canopyDiameterM * ch.canopyDiameterM * 0.55;
+          p.deployProgress = Math.min(1.0, Math.max(0.32, p.deployProgress) + dt / 2.0);
+          const inflate = Math.max(0, (p.deployProgress - 0.28) / 0.72);
+          const canopyArea = Math.PI * 0.25 * ch.canopyDiameterM * ch.canopyDiameterM;
+          const chuteCd = ch.isDrogue ? 1.35 : 3.45;
+          cd += (canopyArea * chuteCd * (0.04 + 0.96 * inflate * inflate)) / 0.42;
         }
       }
 
@@ -1815,18 +1991,31 @@ function stepRigidBodySubstep(opts: {
 
       totalDragArea += cd;
 
-      // 机翼升力：按每个机翼自身的局部安装角 wingWorldAngle = v.angle + p.localRotation 计算迎角！
+      // 机翼与尾翼气动升力 + 压心力臂风标回正力矩：飞机主翼具有 3.5° 标准正安装角与自然迎角配平（满杆稳态攻角 ~24° 永不失速翻筋斗！）
       if (def.capabilities.wingAreaM2) {
-        const wingWorldAngle = v.angle + p.localRotation;
+        const isMainAeroPlane = v.category === 'plane';
+        const bellyDownSign = -rightX * airDirY + rightY * airDirX >= 0 ? -1 : 1;
+        const incidenceRad = isMainAeroPlane ? 0.062 * bellyDownSign : 0;
+        const wingWorldAngle = v.angle + p.localRotation + incidenceRad;
         const aoa = wrapAnglePi(wingWorldAngle - velAngle);
-        const cl = Math.sin(2 * aoa) * 1.15;
-        const liftN = dynPressPa * def.capabilities.wingAreaM2 * cl;
-        forceNonGravX += -airDirY * liftN;
-        forceNonGravY += airDirX * liftN;
+        const effArea = def.capabilities.wingAreaM2 * (isMainAeroPlane ? 4.4 : 1.2);
+        const cl = Math.sin(2 * aoa) * 1.32;
+        const liftN = dynPressPa * effArea * cl;
+        const liftWorldX = -airDirY * liftN;
+        const liftWorldY = airDirX * liftN;
+        forceNonGravX += liftWorldX;
+        forceNonGravY += liftWorldY;
+
+        // 升力在船体横向 (+right) 的投影对质心后移气动中心产生风标恢复力矩，确保满杆拉起自然稳定在 ~24° 最佳爬升迎角
+        const liftLocalRight = liftWorldX * rightX + liftWorldY * rightY;
+        const aeroArmY = isMainAeroPlane ? Math.min(p.localY, -0.55) : p.localY;
+        const momentGain = isMainAeroPlane ? 0.62 : 0.28;
+        torque += -aeroArmY * liftLocalRight * momentGain;
       }
 
       if (def.capabilities.controlSurfaceDeflectionDeg) {
-        controlAuth += (def.capabilities.wingAreaM2 ?? 1.2) * 1.5;
+        const armFactor = Math.max(1.2, Math.abs(p.localY));
+        controlAuth += (def.capabilities.wingAreaM2 ?? 1.2) * armFactor * (v.category === 'plane' ? 2.4 : 1.6);
       }
     }
 
@@ -2118,17 +2307,26 @@ function stepRigidBodySubstep(opts: {
       } else if (
         !isOverOcean &&
         hasDeployedWheels &&
-        !v.brakesEnabled &&
-        v.throttle > 0.01 &&
-        v.parts.some((p) => p.engineActive)
+        ((!v.brakesEnabled && v.throttle > 0.01 && v.parts.some((p) => p.engineActive)) ||
+          Math.hypot(relGvx - downX * verticalDownSpeed, relGvy - downY * verticalDownSpeed) > 1.8)
       ) {
-        // 跑道起落架滑跑支撑：托住飞机质心并消除向下穿透速度分量，保留切向滑跑加速直至升力离地！
+        // 跑道起落架滑跑与轮刹支撑：托住飞机质心并消除向下穿透速度分量，保留切向滑跑加速（或开启刹车时平滑摩擦减速）直至升力离地或停稳！
         const rollR = minClearanceR + 0.01;
         v.x = rollR * Math.cos(newTheta);
         v.y = rollR * Math.sin(newTheta);
         if (verticalDownSpeed > 0) {
           v.vx -= downX * verticalDownSpeed;
           v.vy -= downY * verticalDownSpeed;
+        }
+        if (v.brakesEnabled) {
+          const curRelX = v.vx - groundVx;
+          const curRelY = v.vy - groundVy;
+          const curSpd = Math.hypot(curRelX, curRelY);
+          if (curSpd > 0.05) {
+            const decel = Math.min(curSpd, 16 * dt);
+            v.vx -= (curRelX / curSpd) * decel;
+            v.vy -= (curRelY / curSpd) * decel;
+          }
         }
         v.angularVel *= 0.92;
       } else {
@@ -2141,9 +2339,13 @@ function stepRigidBodySubstep(opts: {
         v.situation = isOverOcean ? 'splashed' : 'landed';
         v.throttle = 0;
         v.landedAngleRad = newTheta;
-        if (v.category !== 'plane') {
-          v.angle = newTheta;
+        if (v.category !== 'plane' && v.category !== 'rover') {
+          // 仅当竖直火箭/着陆舱倾角 < 45° 时柔和回正至天顶，横卧舱体与探测车保持自然触地姿态不强掰 90°！
+          if (Math.abs(wrapAnglePi(v.angle - newTheta)) < Math.PI * 0.26) {
+            v.angle = newTheta;
+          }
         }
+        v.sasTargetAngle = v.angle;
         const landedClearanceM = computeVesselRadialBottomExtent(v, partCatalog, downX, downY);
         const settledR = body.radiusM + surfaceLevel + landedClearanceM + 0.03;
         v.x = settledR * Math.cos(newTheta);
@@ -2274,6 +2476,8 @@ function checkAndApplySoiTransition(
     if (d < child.soiRadiusM * 0.995) {
       const fromId = v.soiBodyId;
       v.soiBodyId = child.id;
+      if (!v.visitedBodies) v.visitedBodies = [fromId];
+      if (!v.visitedBodies.includes(child.id)) v.visitedBodies.push(child.id);
       v.x -= cRel.x;
       v.y -= cRel.y;
       v.vx -= cRel.vx;
@@ -2292,6 +2496,8 @@ function checkAndApplySoiTransition(
       const bRel = getCelestialRelativeState(currentBody, parent.mu, utSec);
       const fromId = v.soiBodyId;
       v.soiBodyId = parent.id;
+      if (!v.visitedBodies) v.visitedBodies = [fromId];
+      if (!v.visitedBodies.includes(parent.id)) v.visitedBodies.push(parent.id);
       v.x += bRel.x;
       v.y += bRel.y;
       v.vx += bRel.vx;

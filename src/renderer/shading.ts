@@ -17,6 +17,31 @@ export function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, alpha))})`;
 }
 
+// 为旧版 iPadOS Safari (< 15.4) 自动补齐 CanvasRenderingContext2D.prototype.roundRect，彻底杜绝黑屏崩溃！
+if (
+  typeof CanvasRenderingContext2D !== 'undefined' &&
+  typeof CanvasRenderingContext2D.prototype.roundRect !== 'function'
+) {
+  CanvasRenderingContext2D.prototype.roundRect = function (
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    radii?: number | DOMPointInit | (number | DOMPointInit)[]
+  ) {
+    const rawR = Array.isArray(radii) ? radii[0] : radii;
+    const rNum = typeof rawR === 'number' ? rawR : 0;
+    const r = Math.max(0, Math.min(rNum, Math.abs(w) / 2, Math.abs(h) / 2));
+    this.moveTo(x + r, y);
+    this.arcTo(x + w, y, x + w, y + h, r);
+    this.arcTo(x + w, y + h, x, y + h, r);
+    this.arcTo(x, y + h, x, y, r);
+    this.arcTo(x, y, x + w, y, r);
+    this.closePath();
+    return this;
+  };
+}
+
 export function lerpHexColor(hexA: string, hexB: string, t: number): string {
   const u = Math.max(0, Math.min(1, t));
   const a = parseInt(hexA.replace('#', ''), 16);

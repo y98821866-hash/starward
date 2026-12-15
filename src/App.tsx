@@ -86,6 +86,9 @@ export const App: React.FC = () => {
               );
             }
             const remaining = bp.parts.filter((p) => !toRemove.has(p.instanceId));
+            const cleanedStages = bp.stages
+              .map((s) => s.filter((id) => !toRemove.has(id)))
+              .filter((s, _, arr) => s.length > 0 || arr.length === 1);
             st.setSelectedInstanceId(null);
             st.setEditorBlueprint(
               {
@@ -95,18 +98,21 @@ export const App: React.FC = () => {
                     ? bp.rootInstanceId
                     : remaining[0]?.instanceId ?? null,
                 parts: remaining,
+                stages: cleanedStages.length > 0 ? cleanedStages : [[]],
               },
               true
             );
           }
           return;
         }
-        // F：水平镜像翻转当前选中零件
+        // F：水平镜像翻转当前选中零件（同步镜像伙伴）
         if (e.code === 'KeyF' && st.selectedInstanceId) {
           e.preventDefault();
           const bp = st.editorBlueprint;
+          const sel = bp.parts.find((p) => p.instanceId === st.selectedInstanceId);
+          const partnerId = sel?.symmetryPartnerId;
           const nextParts = bp.parts.map((p) =>
-            p.instanceId === st.selectedInstanceId
+            p.instanceId === st.selectedInstanceId || (partnerId && p.instanceId === partnerId)
               ? { ...p, mirrored: !p.mirrored, rotation: -p.rotation }
               : p
           );
@@ -195,6 +201,10 @@ export const App: React.FC = () => {
           onStartNewGame={startNewGame}
           onQuickVab={openQuickVab}
           onOpenCodex={() => {
+            const st = useGameStore.getState();
+            if (st.isQuickSandboxSession && st.hasStoredSave) {
+              continueSavedGame();
+            }
             setScreen('spaceCenter');
             setSpaceCenterModal('archives');
           }}

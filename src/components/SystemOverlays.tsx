@@ -137,8 +137,8 @@ export const SystemOverlays: React.FC = () => {
 
   return (
     <>
-      {/* 05 §2.2：iPadOS / iOS Safari 顶部 36px 添加到主屏幕三步提示条 */}
-      {showIosInstallBar && (
+      {/* 05 §2.2：iPadOS / iOS Safari 添加到主屏幕提示条（仅在主菜单显示，绝不遮挡星港、组装车间或飞行顶栏按钮！） */}
+      {showIosInstallBar && screen === 'mainMenu' && (
         <div
           style={{
             position: 'fixed',

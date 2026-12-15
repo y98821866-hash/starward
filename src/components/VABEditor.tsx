@@ -72,20 +72,23 @@ function nextInstanceId(prefix = 'inst'): string {
   return `${prefix}_${Date.now().toString(36)}_${partUidCounter}`;
 }
 
-/** 根据纵向高度智能自动编排分级（底部引擎/发射架在 Stage 0，向上逐级分离与点火） */
+/** 判断某个零件是否属于可参与分级触发的部件 */
+function isPartStageable(p: PlacedPart, catalog: Record<string, PartDefinition>): boolean {
+  const d = catalog[p.partId];
+  if (!d) return false;
+  const g = d.resolve(p.variant);
+  return Boolean(
+    g.engine ||
+      d.capabilities.decoupleForceKN ||
+      d.capabilities.isLaunchClamp ||
+      d.capabilities.isFairing ||
+      d.capabilities.parachute
+  );
+}
+
+/** 根据纵向高度与分离器层级智能自动编排分级（底部引擎/侧挂固推/发射架在 Stage 0，向上逐级分离与点火，降落伞在最后一级） */
 function autoBuildStages(parts: PlacedPart[], catalog: Record<string, PartDefinition>): string[][] {
-  const stageable = parts.filter((p) => {
-    const d = catalog[p.partId];
-    if (!d) return false;
-    const g = d.resolve(p.variant);
-    return Boolean(
-      g.engine ||
-        d.capabilities.decoupleForceKN ||
-        d.capabilities.isLaunchClamp ||
-        d.capabilities.isFairing ||
-        d.capabilities.parachute
-    );
-  });
+  const stageable = parts.filter((p) => isPartStageable(p, catalog));
   if (stageable.length === 0) return [[]];
 
   const enginesAndClamps = stageable
@@ -96,52 +99,80 @@ function autoBuildStages(parts: PlacedPart[], catalog: Record<string, PartDefini
     .sort((a, b) => a.y - b.y);
 
   const decouplers = stageable
-    .filter((p) => Boolean(catalog[p.partId]?.capabilities.decoupleForceKN))
+    .filter(
+      (p) =>
+        Boolean(catalog[p.partId]?.capabilities.decoupleForceKN) &&
+        !catalog[p.partId]?.capabilities.isFairing
+    )
     .sort((a, b) => a.y - b.y);
 
   const fairings = stageable.filter((p) => Boolean(catalog[p.partId]?.capabilities.isFairing));
   const chutes = stageable.filter((p) => Boolean(catalog[p.partId]?.capabilities.parachute));
 
-  // 按分离器高度切分各推进级
+  // 找出所有挂载在径向分离器子树上的侧挂助推发动机（默认与一级芯级同时在 Stage 0 点火，随后在 Stage 1 由径向分离器抛掉！）
+  const radialDecIds = new Set(
+    decouplers
+      .filter((d) => Boolean(catalog[d.partId]?.capabilities.isRadialDecoupler))
+      .map((d) => d.instanceId)
+  );
+  const boosterSubtreeEngineIds = new Set<string>();
+  for (const rId of radialDecIds) {
+    const sub = collectSubtreeIds(parts, rId);
+    for (const e of enginesAndClamps) {
+      if (sub.has(e.instanceId)) boosterSubtreeEngineIds.add(e.instanceId);
+    }
+  }
+
+  const stackDecs = decouplers.filter((d) => !radialDecIds.has(d.instanceId));
   const stages: string[][] = [];
   const used = new Set<string>();
 
-  if (decouplers.length === 0) {
+  if (stackDecs.length === 0 && radialDecIds.size === 0) {
     const s0 = enginesAndClamps.map((p) => p.instanceId);
     s0.forEach((id) => used.add(id));
     if (s0.length > 0) stages.push(s0);
   } else {
-    // 第一级：最低分离器以下（或与之侧挂）的所有发动机与夹钳
-    const firstCutY = decouplers[0].y + 0.15;
+    const firstStackCutY = stackDecs.length > 0 ? stackDecs[0].y + 0.15 : Infinity;
     const s0 = enginesAndClamps
-      .filter((p) => p.y <= firstCutY || catalog[p.partId]?.capabilities.isLaunchClamp)
+      .filter(
+        (p) =>
+          p.y <= firstStackCutY ||
+          boosterSubtreeEngineIds.has(p.instanceId) ||
+          Boolean(catalog[p.partId]?.capabilities.isLaunchClamp) ||
+          catalog[p.partId]?.family === 'SRB'
+      )
       .map((p) => p.instanceId);
     s0.forEach((id) => used.add(id));
     if (s0.length > 0) stages.push(s0);
 
-    for (let i = 0; i < decouplers.length; i++) {
-      const dec = decouplers[i];
+    // 径向分离器按高度分组紧跟在第一级之后抛离助推器
+    const radialDecList = decouplers.filter((d) => radialDecIds.has(d.instanceId));
+    for (const rDec of radialDecList) {
+      if (used.has(rDec.instanceId)) continue;
+      const sameR = radialDecList
+        .filter((d) => !used.has(d.instanceId) && Math.abs(d.y - rDec.y) < 0.6)
+        .map((d) => d.instanceId);
+      sameR.forEach((id) => used.add(id));
+      if (sameR.length > 0) stages.push(sameR);
+    }
+
+    // 堆叠分离器逐层切分并与紧邻上方的上面级发动机同级触发
+    for (let i = 0; i < stackDecs.length; i++) {
+      const dec = stackDecs[i];
       if (used.has(dec.instanceId)) continue;
-      // 同高度（±0.4m）的对称分离器归入同一级
-      const sameGroupDecs = decouplers.filter(
+      const sameGroupDecs = stackDecs.filter(
         (d) => !used.has(d.instanceId) && Math.abs(d.y - dec.y) < 0.45
       );
       const groupIds = sameGroupDecs.map((d) => d.instanceId);
       groupIds.forEach((id) => used.add(id));
 
-      // 如果是堆叠分离器，同时把紧邻其上方、且在下一个分离器下方的上面级发动机并入本级或下一级
-      const isRadial = Boolean(catalog[dec.partId]?.capabilities.isRadialDecoupler);
-      if (isRadial) {
-        stages.push(groupIds);
-      } else {
-        const nextCutY =
-          i + 1 < decouplers.length ? decouplers[i + 1].y + 0.15 : Infinity;
-        const upperEngs = enginesAndClamps
-          .filter((e) => !used.has(e.instanceId) && e.y > dec.y - 0.3 && e.y <= nextCutY)
-          .map((e) => e.instanceId);
-        upperEngs.forEach((id) => used.add(id));
-        stages.push([...groupIds, ...upperEngs]);
-      }
+      const nextHigherDec = stackDecs.find((d) => !used.has(d.instanceId) && d.y >= dec.y + 0.45);
+      const nextCutY = nextHigherDec ? nextHigherDec.y + 0.15 : Infinity;
+      const upperEngs = enginesAndClamps
+        .filter((e) => !used.has(e.instanceId) && e.y > dec.y - 0.3 && e.y <= nextCutY)
+        .map((e) => e.instanceId);
+      upperEngs.forEach((id) => used.add(id));
+      stages.push([...groupIds, ...upperEngs]);
     }
 
     const leftoverEngs = enginesAndClamps
@@ -161,6 +192,73 @@ function autoBuildStages(parts: PlacedPart[], catalog: Record<string, PartDefini
   }
 
   return stages.length > 0 ? stages : [[]];
+}
+
+/**
+ * 增量将新放置的零件合并进现有分级序列（非分级零件如电池/油箱/尾翼绝不冲掉玩家手动排好的分级！）
+ */
+function mergeAddedPartsIntoStages(
+  existingStages: string[][],
+  allParts: PlacedPart[],
+  addedParts: PlacedPart[],
+  catalog: Record<string, PartDefinition>
+): string[][] {
+  const stageableAdded = addedParts.filter((p) => isPartStageable(p, catalog));
+  if (stageableAdded.length === 0) {
+    return existingStages.length > 0 ? existingStages : [[]];
+  }
+  const hasAnyExisting = existingStages.some((s) => s.length > 0);
+  if (!hasAnyExisting) {
+    return autoBuildStages(allParts, catalog);
+  }
+
+  const next = existingStages.map((s) => [...s]);
+  const firstDef = catalog[stageableAdded[0].partId];
+  const ids = stageableAdded.map((p) => p.instanceId);
+
+  if (firstDef?.capabilities.parachute) {
+    // 降落伞：若最后一级全是降落伞则并入最后一级，否则在顶部追加新降落伞级
+    const lastStage = next[next.length - 1];
+    const lastAllChutes =
+      lastStage.length > 0 &&
+      lastStage.every((id) => {
+        const pp = allParts.find((x) => x.instanceId === id);
+        return Boolean(pp && catalog[pp.partId]?.capabilities.parachute);
+      });
+    if (lastAllChutes) lastStage.push(...ids);
+    else next.push(ids);
+  } else if (firstDef?.capabilities.decoupleForceKN || firstDef?.capabilities.isFairing) {
+    // 分离器或整流罩：插入在降落伞级之前的新级
+    const lastIdx = next.length - 1;
+    const lastHasChute = next[lastIdx]?.some((id) => {
+      const pp = allParts.find((x) => x.instanceId === id);
+      return Boolean(pp && catalog[pp.partId]?.capabilities.parachute);
+    });
+    if (lastHasChute) next.splice(lastIdx, 0, ids);
+    else next.push(ids);
+  } else {
+    // 发动机或发射夹钳：若下方有堆叠分离器则并入最近下方分离器所在级，否则并入 Stage 0！
+    const addedY = stageableAdded[0].y;
+    const lowerStackDec = allParts
+      .filter(
+        (p) =>
+          p.y < addedY + 0.25 &&
+          Boolean(catalog[p.partId]?.capabilities.decoupleForceKN) &&
+          !catalog[p.partId]?.capabilities.isRadialDecoupler &&
+          !catalog[p.partId]?.capabilities.isFairing
+      )
+      .sort((a, b) => b.y - a.y)[0];
+
+    let targetStageIdx = 0;
+    if (lowerStackDec) {
+      const foundIdx = next.findIndex((st) => st.includes(lowerStackDec.instanceId));
+      if (foundIdx >= 0) targetStageIdx = foundIdx;
+    }
+    if (!next[targetStageIdx]) next[targetStageIdx] = [];
+    next[targetStageIdx].push(...ids);
+  }
+
+  return next.filter((s, _, arr) => s.length > 0 || arr.length === 1);
 }
 
 export const VABEditor: React.FC = () => {
@@ -225,9 +323,13 @@ export const VABEditor: React.FC = () => {
   const cameraRef = useRef(camera);
   cameraRef.current = camera;
 
-  const [dragSession, setDragSession] = useState<DraggingPartSession | null>(null);
+  const [dragSession, setDragSessionState] = useState<DraggingPartSession | null>(null);
   const dragSessionRef = useRef<DraggingPartSession | null>(null);
   dragSessionRef.current = dragSession;
+  const setDragSession = (next: DraggingPartSession | null) => {
+    dragSessionRef.current = next;
+    setDragSessionState(next);
+  };
 
   const handleDragRef = useRef<HandleDragSession | null>(null);
   const snapFlashRef = useRef<{ x: number; y: number; untilMs: number } | null>(null);
@@ -326,24 +428,39 @@ export const VABEditor: React.FC = () => {
   };
 
   const recenterCameraOnRocket = () => {
-    if (bp.parts.length === 0) {
+    const latestBp = useGameStore.getState().editorBlueprint;
+    if (latestBp.parts.length === 0) {
       setCamera({ cx: 0, cy: 6, scale: 34 });
       return;
     }
+    let minX = Infinity;
+    let maxX = -Infinity;
     let minY = Infinity;
     let maxY = -Infinity;
-    for (const p of bp.parts) {
+    for (const p of latestBp.parts) {
       const d = PART_CATALOG[p.partId];
       if (!d) continue;
       const g = d.resolve(p.variant);
+      minX = Math.min(minX, p.x - g.width / 2);
+      maxX = Math.max(maxX, p.x + g.width / 2);
       minY = Math.min(minY, p.y - g.height / 2);
       maxY = Math.max(maxY, p.y + g.height / 2);
     }
-    const midY = (minY + maxY) / 2;
-    const spanH = Math.max(6, maxY - minY + 4);
-    const viewH = (window.innerHeight || 800) * 0.68;
-    const fitScale = Math.max(10, Math.min(52, viewH / spanH));
-    setCamera({ cx: 0, cy: midY, scale: fitScale });
+    const midX = Number.isFinite(minX) ? (minX + maxX) / 2 : 0;
+    const midY = Number.isFinite(minY) ? (minY + maxY) / 2 : 6;
+    const spanW = Math.max(4, maxX - minX + 3.5);
+    const spanL = Math.max(6, maxY - minY + 4.5);
+    const availW = Math.max(
+      360,
+      (window.innerWidth || 1180) - drawerWidthPx - (stagingCollapsed ? 60 : 204)
+    ) * 0.78;
+    const availH = (window.innerHeight || 820) * 0.68;
+    const rawFit =
+      latestBp.facility === 'sph'
+        ? Math.min(availW / spanL, availH / spanW)
+        : Math.min(availH / spanL, availW / spanW);
+    const fitScale = Math.max(8, Math.min(52, rawFit));
+    setCamera({ cx: Math.abs(midX) < 0.2 ? 0 : midX, cy: midY, scale: fitScale });
   };
 
   // 更新某个已放置零件的 variant（同步更新其镜像对称伙伴，并自动级联重排上下连接树！）
@@ -396,6 +513,219 @@ export const VABEditor: React.FC = () => {
       },
       true
     );
+  };
+
+  // iPad 触屏与桌面端通用的「轻点零件卡片一键智能吸附安装」体验
+  const quickPlacePartFromCatalog = (def: PartDefinition) => {
+    if (isCareer && !unlockedPartIds.has(def.id)) {
+      const tNode = TECH_NODE_MAP[def.techNodeId];
+      pushToast(
+        lang === 'zh'
+          ? `该零件需先在研发中心解锁「${tNode?.nameZh ?? def.techNodeId}」`
+          : `Unlock "${tNode?.nameEn ?? def.techNodeId}" in R&D first`,
+        'warning'
+      );
+      return;
+    }
+
+    const state = useGameStore.getState();
+    const curBp = state.editorBlueprint;
+    const initVariant: PartVariantConfig = { ...def.defaultVariant };
+    if (isCareer && !unlockedSizeTiers.has(initVariant.tier)) {
+      const avail = def.availableTiers.find((t) => unlockedSizeTiers.has(t));
+      if (avail) initVariant.tier = avail;
+    }
+    const geo = def.resolve(initVariant);
+
+    // 1. 空白画布：直接作为根零件放置在车间中央
+    if (curBp.parts.length === 0) {
+      const newId = nextInstanceId(def.id.toLowerCase().replace('-', '_'));
+      const primaryPart: PlacedPart = {
+        instanceId: newId,
+        partId: def.id,
+        variant: initVariant,
+        x: 0,
+        y: Number(Math.max(2, geo.height / 2 + 1.5).toFixed(4)),
+        rotation: 0,
+        mirrored: false,
+        parentInstanceId: null,
+        stageIndex: 0,
+      };
+      const mergedParts = [primaryPart];
+      audioEngine.playPartSnap();
+      state.setEditorBlueprint(
+        {
+          ...curBp,
+          rootInstanceId: newId,
+          parts: mergedParts,
+          stages: mergeAddedPartsIntoStages(curBp.stages, mergedParts, mergedParts, PART_CATALOG),
+        },
+        true
+      );
+      state.setSelectedInstanceId(newId);
+      return;
+    }
+
+    // 2. 已有零件：智能搜寻最佳吸附位置（降落伞/鼻锥优先找顶部空闲节点，其他堆叠件优先找选中零件或火箭底部空闲节点，径向件贴附选中零件或最宽油箱外壁）
+    const prefersTop = Boolean(def.capabilities.parachute || def.id === 'STR-10' || def.id === 'DEC-06');
+    const orderedHosts = [...curBp.parts].sort((a, b) => {
+      if (a.instanceId === state.selectedInstanceId) return -1;
+      if (b.instanceId === state.selectedInstanceId) return 1;
+      return prefersTop ? b.y - a.y : a.y - b.y;
+    });
+
+    let bestSnap: SnapCandidate | null = null;
+    const hasStackNode = geo.nodes.some((n) => n.type === 'stack');
+
+    if (hasStackNode) {
+      for (const host of orderedHosts) {
+        const hDef = PART_CATALOG[host.partId];
+        if (!hDef) continue;
+        const hGeo = hDef.resolve(host.variant);
+        const targetNodeId = prefersTop ? 'top' : 'bottom';
+        const hNodes = [...hGeo.nodes]
+          .filter((n) => n.type === 'stack')
+          .sort((a, b) => (a.id === targetNodeId ? -1 : b.id === targetNodeId ? 1 : 0));
+
+        for (const hn of hNodes) {
+          const hOff = rotateVec2(hn.x, hn.y, host.rotation);
+          const matchingDragNode = geo.nodes.find(
+            (dn) => dn.type === 'stack' && dn.ny * hn.ny < -0.5
+          );
+          const dOff = matchingDragNode
+            ? rotateVec2(matchingDragNode.x, matchingDragNode.y, 0)
+            : { x: 0, y: 0 };
+          const cand = findBestAttachmentSnap({
+            blueprint: curBp,
+            partCatalog: PART_CATALOG,
+            draggingPartId: def.id,
+            draggingVariant: initVariant,
+            draggingRotation: 0,
+            cursorX: host.x + hOff.x - dOff.x,
+            cursorY: host.y + hOff.y - dOff.y,
+            maxSnapDistM: 0.35,
+          });
+          if (cand && cand.snapType === 'stack') {
+            bestSnap = cand;
+            break;
+          }
+        }
+        if (bestSnap) break;
+      }
+    }
+
+    if (!bestSnap) {
+      // 尝试径向或表面贴附到当前选中机身（若当前选中件是顶部降落伞/小鼻锥/贴花，则优先回退到最大的燃料箱或机身侧壁）
+      const selectedCandidate = curBp.parts.find((p) => p.instanceId === state.selectedInstanceId);
+      const selectedCandidateDef = selectedCandidate
+        ? PART_CATALOG[selectedCandidate.partId]
+        : null;
+      const canUseSelectedAsRadialHost = Boolean(
+        selectedCandidate &&
+          selectedCandidateDef &&
+          !selectedCandidateDef.isSurfaceOverlay &&
+          !selectedCandidateDef.capabilities.parachute &&
+          selectedCandidateDef.uiCategory !== 'adapter' &&
+          selectedCandidateDef.uiCategory !== 'science'
+      );
+      const radialHost =
+        (canUseSelectedAsRadialHost ? selectedCandidate : null) ??
+        [...curBp.parts]
+          .filter((p) => {
+            const pd = PART_CATALOG[p.partId];
+            return Boolean(pd && !pd.isSurfaceOverlay && !pd.capabilities.parachute);
+          })
+          .sort((a, b) => {
+            const ga = PART_CATALOG[a.partId]?.resolve(a.variant);
+            const gb = PART_CATALOG[b.partId]?.resolve(b.variant);
+            return (gb?.height ?? 0) * (gb?.width ?? 0) - (ga?.height ?? 0) * (ga?.width ?? 0);
+          })[0];
+      if (radialHost) {
+        const hGeo = PART_CATALOG[radialHost.partId]!.resolve(radialHost.variant);
+        bestSnap = findBestAttachmentSnap({
+          blueprint: curBp,
+          partCatalog: PART_CATALOG,
+          draggingPartId: def.id,
+          draggingVariant: initVariant,
+          draggingRotation: 0,
+          cursorX: radialHost.x + hGeo.width / 2 + geo.width / 2,
+          cursorY: radialHost.y,
+          maxSnapDistM: Math.max(1.2, geo.width + 0.6),
+        });
+      }
+    }
+
+    if (!bestSnap) {
+      pushToast(
+        lang === 'zh'
+          ? '未找到空闲挂载节点，请将零件拖至目标舱段位置'
+          : 'Drag part onto the desired attachment node or hull',
+        'info'
+      );
+      return;
+    }
+
+    const newId = nextInstanceId(def.id.toLowerCase().replace('-', '_'));
+    const shouldCreateMirror =
+      state.symmetryEnabled &&
+      (bestSnap.snapType === 'radial' || bestSnap.snapType === 'surface') &&
+      Math.abs(bestSnap.x) > 0.08;
+    const mirrorId = shouldCreateMirror ? nextInstanceId('sym') : undefined;
+
+    const primaryPart: PlacedPart = {
+      instanceId: newId,
+      partId: def.id,
+      variant: initVariant,
+      x: Number(bestSnap.x.toFixed(4)),
+      y: Number(bestSnap.y.toFixed(4)),
+      rotation: bestSnap.rotation,
+      mirrored: bestSnap.mirrored,
+      symmetryPartnerId: mirrorId,
+      parentInstanceId: bestSnap.parentInstanceId,
+      parentNodeId: bestSnap.parentNodeId,
+      attachedNodeId: bestSnap.attachedNodeId,
+      stageIndex: 0,
+    };
+    const addedParts: PlacedPart[] = [primaryPart];
+    if (shouldCreateMirror && mirrorId) {
+      const host = curBp.parts.find((p) => p.instanceId === bestSnap!.parentInstanceId);
+      addedParts.push({
+        ...primaryPart,
+        instanceId: mirrorId,
+        x: Number((-bestSnap.x).toFixed(4)),
+        rotation: -bestSnap.rotation,
+        mirrored: !bestSnap.mirrored,
+        symmetryPartnerId: newId,
+        parentInstanceId: host?.symmetryPartnerId ?? bestSnap.parentInstanceId,
+      });
+    }
+
+    const mergedParts = [...curBp.parts, ...addedParts];
+    audioEngine.playPartSnap();
+    snapFlashRef.current = {
+      x: bestSnap.targetNodeWorldX,
+      y: bestSnap.targetNodeWorldY,
+      untilMs: performance.now() + 200,
+    };
+    state.setEditorBlueprint(
+      {
+        ...curBp,
+        rootInstanceId: curBp.rootInstanceId ?? newId,
+        parts: mergedParts,
+        stages: mergeAddedPartsIntoStages(curBp.stages, mergedParts, addedParts, PART_CATALOG),
+      },
+      true
+    );
+    state.setSelectedInstanceId(newId);
+    if (def.capabilities.isStrutOrFuelLine) {
+      setLinkingSourceId(newId);
+      pushToast(
+        lang === 'zh'
+          ? '已锚定起点，请点击目标舱段完成管路/撑杆连接'
+          : 'Tap target part to complete strut / fuel line',
+        'info'
+      );
+    }
   };
 
   // 从零件库开始拖出一个新零件
@@ -507,6 +837,7 @@ export const VABEditor: React.FC = () => {
               if (partnerId && p.instanceId === partnerId) {
                 return {
                   ...p,
+                  y: !p.parentInstanceId ? shiftRootY : p.y,
                   variant: { ...p.variant, length: Number(nextLen.toFixed(2)) },
                 };
               }
@@ -736,7 +1067,12 @@ export const VABEditor: React.FC = () => {
         }
 
         const mergedParts = [...curBp.parts, ...addedParts];
-        const nextStages = autoBuildStages(mergedParts, PART_CATALOG);
+        const nextStages = mergeAddedPartsIntoStages(
+          curBp.stages,
+          mergedParts,
+          addedParts,
+          PART_CATALOG
+        );
 
         audioEngine.playPartSnap();
         if (cur.snap) {
@@ -848,20 +1184,28 @@ export const VABEditor: React.FC = () => {
           {
             ...curBp,
             parts: nextParts,
-            stages: autoBuildStages(nextParts, PART_CATALOG),
           },
           true
         );
       }
     };
 
+    const onGlobalTouchMove = (te: TouchEvent) => {
+      // 在 iPadOS Safari 拖拽零件或拉动尺寸手柄期间阻止默认滚动手势，彻底消灭滚动容器误发 pointercancel 吃掉拖拽！
+      if (dragSessionRef.current || handleDragRef.current) {
+        if (te.cancelable) te.preventDefault();
+      }
+    };
+
     window.addEventListener('pointermove', onWindowPointerMove);
     window.addEventListener('pointerup', onWindowPointerUp);
     window.addEventListener('pointercancel', onWindowPointerUp);
+    window.addEventListener('touchmove', onGlobalTouchMove, { passive: false });
     return () => {
       window.removeEventListener('pointermove', onWindowPointerMove);
       window.removeEventListener('pointerup', onWindowPointerUp);
       window.removeEventListener('pointercancel', onWindowPointerUp);
+      window.removeEventListener('touchmove', onGlobalTouchMove);
     };
   }, [drawerCollapsed, drawerWidthPx, isCareer, lang, unlockedSizeTiers]);
 
@@ -884,17 +1228,17 @@ export const VABEditor: React.FC = () => {
       const botScr = worldToScreen(selectedPart.x + botOff.x, selectedPart.y + botOff.y, w, h);
       handles.push({
         kind: 'topLength',
-        sx: topScr.sx,
-        sy: topScr.sy - 14,
+        sx: isSph ? topScr.sx + 15 : topScr.sx,
+        sy: isSph ? topScr.sy : topScr.sy - 14,
         color: UI_COLORS.accentBlue,
-        label: '↕',
+        label: isSph ? '↔' : '↕',
       });
       handles.push({
         kind: 'bottomLength',
-        sx: botScr.sx,
-        sy: botScr.sy + 14,
+        sx: isSph ? botScr.sx - 15 : botScr.sx,
+        sy: isSph ? botScr.sy : botScr.sy + 14,
         color: UI_COLORS.accentBlue,
-        label: '↕',
+        label: isSph ? '↔' : '↕',
       });
     }
 
@@ -910,17 +1254,17 @@ export const VABEditor: React.FC = () => {
       const brScr = worldToScreen(selectedPart.x + bRight.x, selectedPart.y + bRight.y, w, h);
       handles.push({
         kind: 'topDiameter',
-        sx: trScr.sx + 16,
-        sy: trScr.sy,
+        sx: isSph ? trScr.sx : trScr.sx + 16,
+        sy: isSph ? trScr.sy + 16 : trScr.sy,
         color: UI_COLORS.milestoneGold,
-        label: '↔',
+        label: isSph ? '↕' : '↔',
       });
       handles.push({
         kind: 'bottomDiameter',
-        sx: brScr.sx + 16,
-        sy: brScr.sy,
+        sx: isSph ? brScr.sx : brScr.sx + 16,
+        sy: isSph ? brScr.sy + 16 : brScr.sy,
         color: UI_COLORS.milestoneGold,
-        label: '↔',
+        label: isSph ? '↕' : '↔',
       });
     }
 
@@ -929,8 +1273,8 @@ export const VABEditor: React.FC = () => {
       const fScr = worldToScreen(selectedPart.x + topRight.x, selectedPart.y + topRight.y, w, h);
       handles.push({
         kind: 'fairingSize',
-        sx: fScr.sx + 16,
-        sy: fScr.sy,
+        sx: isSph ? fScr.sx : fScr.sx + 16,
+        sy: isSph ? fScr.sy + 16 : fScr.sy,
         color: UI_COLORS.success,
         label: '⤡',
       });
@@ -1146,27 +1490,37 @@ export const VABEditor: React.FC = () => {
 
             const tl = screenToWorld(0, 0, w, h, cam);
             const br = screenToWorld(w, h, w, h, cam);
-            const minWX = Math.floor(tl.wx);
-            const maxWX = Math.ceil(br.wx);
-            const minWY = Math.floor(br.wy);
-            const maxWY = Math.ceil(tl.wy);
+            const minWX = Math.floor(Math.min(tl.wx, br.wx));
+            const maxWX = Math.ceil(Math.max(tl.wx, br.wx));
+            const minWY = Math.floor(Math.min(tl.wy, br.wy));
+            const maxWY = Math.ceil(Math.max(tl.wy, br.wy));
 
-            // 1m 细网格（缩放 >= 14 px/m 时显示）
+            // 1m 细网格（缩放 >= 14 px/m 时显示，兼容 VAB 竖向与 SPH 横向旋转 90° 坐标系！）
             if (cam.scale >= 14) {
               ctx.strokeStyle = 'rgba(61, 165, 255, 0.09)';
               ctx.lineWidth = 1;
               ctx.beginPath();
               for (let x = minWX; x <= maxWX; x++) {
                 if (x % 5 === 0) continue;
-                const { sx } = worldToScreen(x, 0, w, h, cam);
-                ctx.moveTo(sx, 0);
-                ctx.lineTo(sx, h);
+                const pt = worldToScreen(x, 0, w, h, cam);
+                if (isSph) {
+                  ctx.moveTo(0, pt.sy);
+                  ctx.lineTo(w, pt.sy);
+                } else {
+                  ctx.moveTo(pt.sx, 0);
+                  ctx.lineTo(pt.sx, h);
+                }
               }
               for (let y = minWY; y <= maxWY; y++) {
                 if (y % 5 === 0) continue;
-                const { sy } = worldToScreen(0, y, w, h, cam);
-                ctx.moveTo(0, sy);
-                ctx.lineTo(w, sy);
+                const pt = worldToScreen(0, y, w, h, cam);
+                if (isSph) {
+                  ctx.moveTo(pt.sx, 0);
+                  ctx.lineTo(pt.sx, h);
+                } else {
+                  ctx.moveTo(0, pt.sy);
+                  ctx.lineTo(w, pt.sy);
+                }
               }
               ctx.stroke();
             }
@@ -1176,14 +1530,24 @@ export const VABEditor: React.FC = () => {
             ctx.lineWidth = 1;
             ctx.beginPath();
             for (let x = Math.floor(minWX / 5) * 5; x <= maxWX; x += 5) {
-              const { sx } = worldToScreen(x, 0, w, h, cam);
-              ctx.moveTo(sx, 0);
-              ctx.lineTo(sx, h);
+              const pt = worldToScreen(x, 0, w, h, cam);
+              if (isSph) {
+                ctx.moveTo(0, pt.sy);
+                ctx.lineTo(w, pt.sy);
+              } else {
+                ctx.moveTo(pt.sx, 0);
+                ctx.lineTo(pt.sx, h);
+              }
             }
             for (let y = Math.floor(minWY / 5) * 5; y <= maxWY; y += 5) {
-              const { sy } = worldToScreen(0, y, w, h, cam);
-              ctx.moveTo(0, sy);
-              ctx.lineTo(w, sy);
+              const pt = worldToScreen(0, y, w, h, cam);
+              if (isSph) {
+                ctx.moveTo(pt.sx, 0);
+                ctx.lineTo(pt.sx, h);
+              } else {
+                ctx.moveTo(0, pt.sy);
+                ctx.lineTo(w, pt.sy);
+              }
             }
             ctx.stroke();
           } else {
@@ -1206,8 +1570,8 @@ export const VABEditor: React.FC = () => {
             // 钢结构立柱剪影
             ctx.strokeStyle = 'rgba(120, 140, 168, 0.14)';
             ctx.lineWidth = 2;
-            for (let gx = -20; gx <= 20; gx += 10) {
-              const { sx } = worldToScreen(gx, 0, w, h, cam);
+            for (let gx = -20; gx <= 40; gx += 10) {
+              const { sx } = isSph ? worldToScreen(0, gx, w, h, cam) : worldToScreen(gx, 0, w, h, cam);
               ctx.beginPath();
               ctx.moveTo(sx, 0);
               ctx.lineTo(sx, h);
@@ -2072,11 +2436,13 @@ export const VABEditor: React.FC = () => {
               </div>
             </div>
 
-            {/* 2 列大触控零件卡片列表 */}
+            {/* 2 列大触控零件卡片列表（显式 pan-y 允许纵向浏览且支持横向丝滑拖出或轻点一键安装！） */}
             <div
               style={{
                 flex: 1,
                 overflowY: 'auto',
+                touchAction: 'pan-y',
+                WebkitOverflowScrolling: 'touch',
                 padding: 8,
                 display: 'grid',
                 gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
@@ -2093,43 +2459,99 @@ export const VABEditor: React.FC = () => {
                     onPointerDown={(e) => {
                       if ((e.target as HTMLElement).closest('[data-info-btn]')) return;
                       if (e.pointerType === 'touch') {
-                        // 触控支持：长按 420ms 查看详情，横向拖出 > 10px 立即拖入画布！
+                        // 触控三合一体验：轻点 (<8px, <380ms) 直接一键智能吸附到火箭上；横向拖出立即进入画布拖拽；长按 440ms 查看工程规格卡！
                         const startX = e.clientX;
                         const startY = e.clientY;
+                        const downAt = performance.now();
+                        let longPressed = false;
+                        let gestureResolved = false;
+
                         if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
                         longPressTimerRef.current = window.setTimeout(() => {
+                          longPressed = true;
+                          gestureResolved = true;
                           audioEngine.playUiClick();
                           setInspectedPart({ part });
-                        }, 420);
+                        }, 440);
 
                         const onTouchMove = (mv: PointerEvent) => {
                           const dx = mv.clientX - startX;
                           const dy = mv.clientY - startY;
-                          if (Math.hypot(dx, dy) > 9) {
-                            if (longPressTimerRef.current) {
-                              clearTimeout(longPressTimerRef.current);
-                              longPressTimerRef.current = null;
-                            }
+                          const dist = Math.hypot(dx, dy);
+                          if (dist > 7 && longPressTimerRef.current) {
+                            clearTimeout(longPressTimerRef.current);
+                            longPressTimerRef.current = null;
+                          }
+                          if (gestureResolved) return;
+
+                          // 明显上下滑动 (>14px 且纵向主导) -> 放行原生列表纵向滚动
+                          if (Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx) * 1.45) {
+                            gestureResolved = true;
                             cleanTouch();
-                            if (dx > Math.abs(dy) * 0.55 || dx > 12) {
-                              startDraggingNewPart(part, mv.clientX, mv.clientY, 'touch');
-                            }
+                            return;
+                          }
+                          // 向右画布方向拖出或斜拉出卡片 -> 立即无缝启动画布零件拖拽！
+                          if ((dx > 9 && dx > Math.abs(dy) * 0.45) || (dist > 18 && dx > 4)) {
+                            gestureResolved = true;
+                            cleanTouch();
+                            startDraggingNewPart(part, mv.clientX, mv.clientY, 'touch');
                           }
                         };
+
+                        const onTouchUp = (upEv: PointerEvent) => {
+                          const dx = upEv.clientX - startX;
+                          const dy = upEv.clientY - startY;
+                          const elapsed = performance.now() - downAt;
+                          const shouldQuickPlace =
+                            !gestureResolved &&
+                            !longPressed &&
+                            Math.hypot(dx, dy) < 10 &&
+                            elapsed < 410;
+                          cleanTouch();
+                          if (shouldQuickPlace) {
+                            quickPlacePartFromCatalog(part);
+                          }
+                        };
+
                         const cleanTouch = () => {
                           if (longPressTimerRef.current) {
                             clearTimeout(longPressTimerRef.current);
                             longPressTimerRef.current = null;
                           }
                           window.removeEventListener('pointermove', onTouchMove);
-                          window.removeEventListener('pointerup', cleanTouch);
+                          window.removeEventListener('pointerup', onTouchUp);
                           window.removeEventListener('pointercancel', cleanTouch);
                         };
                         window.addEventListener('pointermove', onTouchMove);
-                        window.addEventListener('pointerup', cleanTouch);
+                        window.addEventListener('pointerup', onTouchUp);
                         window.addEventListener('pointercancel', cleanTouch);
                       } else if (e.button === 0) {
-                        startDraggingNewPart(part, e.clientX, e.clientY, e.pointerType);
+                        const startX = e.clientX;
+                        const startY = e.clientY;
+                        const downAt = performance.now();
+                        let startedDrag = false;
+                        const onMouseMove = (mv: PointerEvent) => {
+                          if (!startedDrag && Math.hypot(mv.clientX - startX, mv.clientY - startY) > 5) {
+                            startedDrag = true;
+                            cleanMouse();
+                            startDraggingNewPart(part, mv.clientX, mv.clientY, e.pointerType);
+                          }
+                        };
+                        const onMouseUp = () => {
+                          const isClick = !startedDrag && performance.now() - downAt < 380;
+                          cleanMouse();
+                          if (isClick) {
+                            quickPlacePartFromCatalog(part);
+                          }
+                        };
+                        const cleanMouse = () => {
+                          window.removeEventListener('pointermove', onMouseMove);
+                          window.removeEventListener('pointerup', onMouseUp);
+                          window.removeEventListener('pointercancel', cleanMouse);
+                        };
+                        window.addEventListener('pointermove', onMouseMove);
+                        window.addEventListener('pointerup', onMouseUp);
+                        window.addEventListener('pointercancel', cleanMouse);
                       }
                     }}
                     style={{
@@ -2145,6 +2567,7 @@ export const VABEditor: React.FC = () => {
                       justifyContent: 'space-between',
                       cursor: unlocked ? 'grab' : 'not-allowed',
                       opacity: unlocked ? 1 : 0.48,
+                      touchAction: 'pan-y',
                     }}
                   >
                     {/* 左上尺寸档位与可调徽章 */}
@@ -2395,10 +2818,14 @@ export const VABEditor: React.FC = () => {
                 title={lang === 'zh' ? '逆时针旋转' : 'Rotate Left'}
                 onClick={() => {
                   const step = angleSnapEnabled ? Math.PI / 12 : Math.PI / 36;
+                  const partnerId = selectedPart.symmetryPartnerId;
+                  const nextRot = selectedPart.rotation + step;
                   const nextParts = bp.parts.map((p) =>
                     p.instanceId === selectedPart.instanceId
-                      ? { ...p, rotation: p.rotation + step }
-                      : p
+                      ? { ...p, rotation: nextRot }
+                      : partnerId && p.instanceId === partnerId
+                        ? { ...p, rotation: -nextRot }
+                        : p
                   );
                   setEditorBlueprint({ ...bp, parts: nextParts }, true);
                 }}
@@ -2411,10 +2838,14 @@ export const VABEditor: React.FC = () => {
                 title={lang === 'zh' ? '顺时针旋转' : 'Rotate Right'}
                 onClick={() => {
                   const step = angleSnapEnabled ? Math.PI / 12 : Math.PI / 36;
+                  const partnerId = selectedPart.symmetryPartnerId;
+                  const nextRot = selectedPart.rotation - step;
                   const nextParts = bp.parts.map((p) =>
                     p.instanceId === selectedPart.instanceId
-                      ? { ...p, rotation: p.rotation - step }
-                      : p
+                      ? { ...p, rotation: nextRot }
+                      : partnerId && p.instanceId === partnerId
+                        ? { ...p, rotation: -nextRot }
+                        : p
                   );
                   setEditorBlueprint({ ...bp, parts: nextParts }, true);
                 }}
@@ -2965,7 +3396,21 @@ export const VABEditor: React.FC = () => {
               ))}
             </div>
 
-            <div style={{ padding: 8, borderTop: `1px solid ${UI_COLORS.border}` }}>
+            <div style={{ padding: 8, borderTop: `1px solid ${UI_COLORS.border}`, display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <button
+                type="button"
+                className="sw-btn"
+                onClick={() => {
+                  audioEngine.playUiClick();
+                  setEditorBlueprint(
+                    { ...bp, stages: [...bp.stages, []] },
+                    true
+                  );
+                }}
+                style={{ width: '100%', minHeight: 40, fontSize: 12 }}
+              >
+                {lang === 'zh' ? '+ 新增分级' : '+ Add Stage'}
+              </button>
               <button
                 type="button"
                 className="sw-btn"

@@ -87,6 +87,10 @@ export const FlightView: React.FC = () => {
     (s) => s.deploySurfaceExperimentFromEva
   );
   const sandboxTeleportActiveVessel = useGameStore((s) => s.sandboxTeleportActiveVessel);
+  const preLaunchSnapshot = useGameStore((s) => s.preLaunchSnapshot);
+  const revertToLaunch = useGameStore((s) => s.revertToLaunch);
+  const revertToEditor = useGameStore((s) => s.revertToEditor);
+  const acknowledgeVesselDestroyed = useGameStore((s) => s.acknowledgeVesselDestroyed);
 
   const lang = save.settings.language;
 
@@ -103,6 +107,7 @@ export const FlightView: React.FC = () => {
   const [paused, setPaused] = useState<boolean>(false);
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
+  const [pauseMenuOpen, setPauseMenuOpen] = useState<boolean>(false);
 
   const [warpIdx, setWarpIdx] = useState<number>(0);
   const warpIdxRef = useRef(warpIdx);
@@ -126,6 +131,15 @@ export const FlightView: React.FC = () => {
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const flightZoomRef = useRef<number>(18); // pxPerMeter
+  const defaultFlightZoomRef = useRef<number>(18);
+  const lastAutoZoomVesselIdRef = useRef<string | null>(null);
+  const lastKnownFocusRef = useRef<{
+    vesselName: string;
+    soiBodyId: string;
+    x: number;
+    y: number;
+    missionTimeSec: number;
+  } | null>(null);
   // P1-7: 实景单指拖拽临时视角偏移 (px)，松手后 2s 平滑指数回中
   const flightPanPxRef = useRef<{ x: number; y: number; releaseMs: number; dragging: boolean }>({
     x: 0,
@@ -178,43 +192,174 @@ export const FlightView: React.FC = () => {
     evaJump: false,
   });
 
-  // 防误触长按 0.26s 分级按钮进度
-  const [stageHoldProgress, setStageHoldProgress] = useState<number>(0);
-  const stageHoldTimerRef = useRef<number | null>(null);
+  // 分级防连击节流时间戳 (ms) & 指针按下已处理标记（防止慢按 >220ms 松手时合成 click 连发第二级！）
+  const lastStageExecMsRef = useRef<number>(0);
+  const stagePointerHandledRef = useRef<boolean>(false);
 
   // 触控与地图机动节点拖拽状态
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const gestureRef = useRef<{
-    draggingManeuverHandle:
-      | 'prograde'
-      | 'retrograde'
-      | 'radialOut'
-      | 'radialIn'
-      | 'center'
-      | null;
+    draggingManeuver: {
+      handle: 'prograde' | 'retrograde' | 'radialOut' | 'radialIn' | 'center';
+      ux: number;
+      uy: number;
+    } | null;
     lastX: number;
     lastY: number;
     pinchDist: number;
     moved: boolean;
   }>({
-    draggingManeuverHandle: null,
+    draggingManeuver: null,
     lastX: 0,
     lastY: 0,
     pinchDist: 0,
     moved: false,
   });
 
+  // 严禁在主船坠毁时静默回退到残骸 debris，以便准确触发坠毁结算与回退弹窗
   const activeVessel =
-    save.vessels.find((v) => v.id === save.activeVesselId) ?? save.vessels[0] ?? null;
+    save.vessels.find((v) => v.id === save.activeVesselId) ?? null;
   const activeEva = save.evaAstronauts.find((e) => e.id === save.activeEvaId) ?? null;
+  const isVesselDestroyed = Boolean(save.activeVesselId && !activeVessel && !activeEva);
 
-  // 执行下一分级点火/分离
+  // 新载具上台时根据整船包络尺寸自适应初始相机缩放，确保 30m+ 巨型火箭完整入屏
+  useEffect(() => {
+    if (!activeVessel) return;
+    if (lastAutoZoomVesselIdRef.current === activeVessel.id) return;
+    lastAutoZoomVesselIdRef.current = activeVessel.id;
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const p of activeVessel.parts) {
+      const def = PART_CATALOG[p.partId];
+      if (!def) continue;
+      const geo = def.resolve(p.variant);
+      minX = Math.min(minX, p.localX - geo.width * 0.5);
+      maxX = Math.max(maxX, p.localX + geo.width * 0.5);
+      minY = Math.min(minY, p.localY - geo.height * 0.5);
+      maxY = Math.max(maxY, p.localY + geo.height * 0.5);
+    }
+    const maxDimM = Number.isFinite(minX)
+      ? Math.max(9, maxX - minX, maxY - minY)
+      : 10;
+    const minScreen = Math.max(420, Math.min(window.innerWidth || 1024, window.innerHeight || 768));
+    const idealZoom = Math.max(3.6, Math.min(18, (minScreen * 0.54) / maxDimM));
+    defaultFlightZoomRef.current = idealZoom;
+    flightZoomRef.current = idealZoom;
+    flightPanPxRef.current.x = 0;
+    flightPanPxRef.current.y = 0;
+  }, [activeVessel]);
+
+  // 切入轨道地图时自动聚焦母星并根据当前轨道远拱点自适应缩放视野
+  const toggleMapModeWithAutoFit = () => {
+    setMapMode((prev) => {
+      const next = !prev;
+      if (next) {
+        const st = useGameStore.getState();
+        const curV = st.save.vessels.find((v) => v.id === st.save.activeVesselId) ?? null;
+        const curE = st.save.evaAstronauts.find((e) => e.id === st.save.activeEvaId) ?? null;
+        const focus = curE ?? curV;
+        const body = focus ? CELESTIAL_MAP[focus.soiBodyId] : CELESTIAL_MAP.earth;
+        if (body) {
+          mapCamRef.current.focusBodyId = body.id;
+          mapCamRef.current.panX = 0;
+          mapCamRef.current.panY = 0;
+          const rNow = focus ? Math.max(body.radiusM, Math.hypot(focus.x, focus.y)) : body.radiusM * 1.2;
+          let apoR = rNow * 1.35;
+          if (curV) {
+            const orb =
+              curV.orbit ??
+              stateToOrbit(curV.x, curV.y, curV.vx, curV.vy, body, st.save.utSec);
+            if (orb.eccentricity < 1 && Number.isFinite(orb.apoapsisAltM)) {
+              apoR = Math.max(rNow, body.radiusM + Math.max(0, orb.apoapsisAltM));
+            } else {
+              apoR = Math.max(rNow * 1.8, body.radiusM * 2.4);
+            }
+          }
+          const spanM = Math.max(
+            body.radiusM * 3.3,
+            Math.min(
+              Number.isFinite(body.soiRadiusM) ? body.soiRadiusM * 2.1 : apoR * 3,
+              apoR * 2.65
+            )
+          );
+          const minScreen = Math.max(
+            360,
+            Math.min(window.innerWidth || 1024, window.innerHeight || 768)
+          );
+          mapCamRef.current.pxPerMeter = Math.max(1e-10, Math.min(0.05, minScreen / spanM));
+        }
+      }
+      return next;
+    });
+  };
+
+  // 原地重新发射 (Revert to Launch) 时彻底清理上一局残留的爆炸粒子、标题卡冷却、主告警与视角偏移
+  const resetFlightTransientUiState = () => {
+    particleSysRef.current = new ParticleSystem();
+    titleCtrlRef.current.reset();
+    setCenterTitleCard(null);
+    setOrbitTitleCard(null);
+    prevOrbitRegimeRef.current = '';
+    prevAboveKarmanRef.current = false;
+    prevSpecialZoneRef.current = '';
+    setSelectedPartId(null);
+    setMasterWarning(null);
+    screenShakeRef.current = 0;
+    flightPanPxRef.current = { x: 0, y: 0, releaseMs: 0, dragging: false };
+    lastAutoZoomVesselIdRef.current = null;
+    setPauseMenuOpen(false);
+    setPaused(false);
+    setWarpIdx(0);
+    setMapMode(false);
+  };
+
+  // 按住式触控方向按钮统一绑定指针捕获与失焦复位，彻底杜绝手指滑出按钮后卡死旋转
+  const bindHoldControl = (setFlag: (active: boolean) => void) => ({
+    onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore synthetic pointer events
+      }
+      setFlag(true);
+    },
+    onPointerUp: (e: React.PointerEvent<HTMLButtonElement>) => {
+      try {
+        if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // ignore
+      }
+      setFlag(false);
+    },
+    onPointerCancel: () => setFlag(false),
+    onLostPointerCapture: () => setFlag(false),
+    onPointerLeave: (e: React.PointerEvent<HTMLButtonElement>) => {
+      if (!e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        setFlag(false);
+      }
+    },
+  });
+
+  // 执行下一分级点火/分离（触屏与鼠标统一一点即发 + 220ms 防抖 + 测试合同精准上报）
   const executeStage = () => {
+    const nowMs = performance.now();
+    if (nowMs - lastStageExecMsRef.current < 220) return;
+    lastStageExecMsRef.current = nowMs;
+
     const st = useGameStore.getState();
     const vessel = st.save.vessels.find((v) => v.id === st.save.activeVesselId);
     if (!vessel) return;
     const body = CELESTIAL_MAP[vessel.soiBodyId];
     if (!body) return;
+
+    const partIdBeforeMap = new Map(vessel.parts.map((p) => [p.instanceId, p.partId]));
+    const plannedStageGroup = vessel.stages[vessel.currentStageCursor] ?? [];
 
     const atmo = sampleAtmosphere(body, vessel.altitudeSeaLevelM);
     const inVac = atmo.pressureAtm < 0.01;
@@ -229,6 +374,31 @@ export const FlightView: React.FC = () => {
       body,
       st.save.utSec
     );
+
+    // 汇总本级实际激活或分离的所有零件目录 ID，通知生涯测试合同判定（含分离器/整流罩/降落伞/引擎）
+    const activatedPartIdSet = new Set<string>();
+    for (const instId of plannedStageGroup) {
+      const pid = partIdBeforeMap.get(instId);
+      if (pid) activatedPartIdSet.add(pid);
+    }
+    for (const instId of [
+      ...res.activatedEngines,
+      ...res.jettisonedFairings,
+      ...res.armedChutes,
+    ]) {
+      const pid = partIdBeforeMap.get(instId);
+      if (pid) activatedPartIdSet.add(pid);
+    }
+    for (const sv of res.separatedVessels) {
+      for (const sp of sv.parts) {
+        if ((PART_CATALOG[sp.partId]?.capabilities.decoupleForceKN ?? 0) > 0) {
+          activatedPartIdSet.add(sp.partId);
+        }
+      }
+    }
+    if (activatedPartIdSet.size > 0) {
+      st.notifyStagePartsActivatedInFlight(Array.from(activatedPartIdSet), vessel);
+    }
 
     if (res.separatedVessels.length > 0 || res.releasedClamps) {
       audioEngine.playStageSeparation();
@@ -320,12 +490,17 @@ export const FlightView: React.FC = () => {
           break;
         case 'KeyM':
           audioEngine.playUiClick();
-          setMapMode((m) => !m);
+          toggleMapModeWithAutoFit();
           break;
         case 'KeyT':
           if (vessel) {
             audioEngine.playUiClick();
-            vessel.sasMode = vessel.sasMode === 'off' ? 'stability' : 'off';
+            if (vessel.sasMode === 'off') {
+              vessel.sasTargetAngle = vessel.angle;
+              vessel.sasMode = 'stability';
+            } else {
+              vessel.sasMode = 'off';
+            }
             setHudTick((t) => t + 1);
           }
           break;
@@ -388,9 +563,28 @@ export const FlightView: React.FC = () => {
           setWarpIdx((idx) => Math.max(0, idx - 1));
           break;
         case 'Escape':
-          setPaused((p) => !p);
+          setPaused((p) => {
+            const next = !p;
+            setPauseMenuOpen(next);
+            return next;
+          });
           break;
       }
+    };
+
+    const resetAllControls = () => {
+      controlsRef.current.steerLeft = false;
+      controlsRef.current.steerRight = false;
+      controlsRef.current.throttleUp = false;
+      controlsRef.current.throttleDown = false;
+      controlsRef.current.rcsFwd = 0;
+      controlsRef.current.rcsRight = 0;
+      controlsRef.current.evaJump = false;
+    };
+
+    const onVisibilityOrHide = () => {
+      resetAllControls();
+      useGameStore.getState().saveNow();
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
@@ -429,9 +623,16 @@ export const FlightView: React.FC = () => {
 
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', resetAllControls);
+    window.addEventListener('pagehide', onVisibilityOrHide);
+    document.addEventListener('visibilitychange', onVisibilityOrHide);
     return () => {
+      resetAllControls();
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', resetAllControls);
+      window.removeEventListener('pagehide', onVisibilityOrHide);
+      document.removeEventListener('visibilitychange', onVisibilityOrHide);
       audioEngine.stopEngineLoop();
     };
   }, []);
@@ -442,6 +643,7 @@ export const FlightView: React.FC = () => {
     let lastPerf = performance.now();
     let hudTimer = 0;
     let contractEvalTimer = 0;
+    let autoSaveTimer = 0;
 
     const terrainApi = {
       sampleElevationM: sampleTerrainElevationM,
@@ -479,11 +681,27 @@ export const FlightView: React.FC = () => {
       }
 
       const vessel =
-        curSave.vessels.find((v) => v.id === curSave.activeVesselId) ??
-        curSave.vessels[0] ??
-        null;
+        curSave.vessels.find((v) => v.id === curSave.activeVesselId) ?? null;
       const eva =
         curSave.evaAstronauts.find((e) => e.id === curSave.activeEvaId) ?? null;
+
+      if (vessel) {
+        lastKnownFocusRef.current = {
+          vesselName: vessel.name,
+          soiBodyId: vessel.soiBodyId,
+          x: vessel.x,
+          y: vessel.y,
+          missionTimeSec: vessel.missionTimeSec,
+        };
+      } else if (eva) {
+        lastKnownFocusRef.current = {
+          vesselName: eva.name,
+          soiBodyId: eva.soiBodyId,
+          x: eva.x,
+          y: eva.y,
+          missionTimeSec: curSave.utSec,
+        };
+      }
 
       // 节流阀渐进推拉
       if (vessel && !isSimPaused) {
@@ -495,16 +713,37 @@ export const FlightView: React.FC = () => {
         }
       }
 
-      // 计算有效时间加速倍率（大气内或点火时自动保护限制在 <= 5x）
+      // 计算有效时间加速倍率（大气内、无大气天体最高山峰安全高度以下或点火时自动保护限制在 <= 5x）
       let requestedWarp = WARP_LEVELS[warpIdxRef.current] ?? 1;
       if (vessel) {
         const body = CELESTIAL_MAP[vessel.soiBodyId];
         const atmoTop = body?.atmosphere?.heightM ?? 0;
+        let peakTerrainM = 0;
+        if (body && atmoTop <= 0) {
+          for (const bm of body.biomes) {
+            if (bm.maxElevationM > peakTerrainM) peakTerrainM = bm.maxElevationM;
+          }
+          for (const lm of body.landmarks) {
+            if (!lm.silhouettePoints) continue;
+            for (const sp of lm.silhouettePoints) {
+              if (sp.elevationM > peakTerrainM) peakTerrainM = sp.elevationM;
+            }
+          }
+        }
+        const safeLowSeaAltM = body
+          ? Math.max(peakTerrainM + 3_000, body.radiusM * 0.02, 8_000)
+          : 8_000;
+        const tooLowAirless =
+          atmoTop <= 0 &&
+          vessel.situation !== 'landed' &&
+          vessel.situation !== 'splashed' &&
+          vessel.situation !== 'prelaunch' &&
+          vessel.altitudeSeaLevelM < safeLowSeaAltM;
         const thrusting =
           vessel.throttle > 0.01 && vessel.parts.some((p) => p.engineActive);
         if (
           requestedWarp > 5 &&
-          (thrusting || (atmoTop > 0 && vessel.altitudeSeaLevelM < atmoTop))
+          (thrusting || (atmoTop > 0 && vessel.altitudeSeaLevelM < atmoTop + 300) || tooLowAirless)
         ) {
           requestedWarp = 2;
           if (warpIdxRef.current > 1) setWarpIdx(1);
@@ -1003,6 +1242,8 @@ export const FlightView: React.FC = () => {
               return warnMsg;
             });
           }
+        } else {
+          setMasterWarning((prev) => (prev !== null ? null : prev));
         }
 
         // 每 0.8s 核查一次生涯合同与里程碑成就
@@ -1011,8 +1252,32 @@ export const FlightView: React.FC = () => {
           contractEvalTimer = 0;
           evaluateContractsAndMilestonesInFlight(vessel);
         }
+
+        // 每 5.0s 自动持久化飞行存档，防止刷新网页丢失进度
+        autoSaveTimer += dtReal;
+        if (autoSaveTimer >= 5.0) {
+          autoSaveTimer = 0;
+          store.saveNow();
+        }
       } else {
         audioEngine.stopEngineLoop();
+        if (!vessel) {
+          setMasterWarning((prev) => (prev !== null ? null : prev));
+        }
+        // 飞船刚全毁爆炸时继续推进爆炸粒子烟火动画！
+        if (!isSimPaused && lastKnownFocusRef.current) {
+          const deadFocus = lastKnownFocusRef.current;
+          const body = CELESTIAL_MAP[deadFocus.soiBodyId];
+          if (body) {
+            const r = Math.max(1, Math.hypot(deadFocus.x, deadFocus.y));
+            const upX = deadFocus.x / r;
+            const upY = deadFocus.y / r;
+            const gMag = body.mu / (r * r);
+            const atmo = sampleAtmosphere(body, Math.max(0, r - body.radiusM));
+            const hasAtmo = Boolean(body.atmosphere && atmo.pressureAtm > 1e-4);
+            particleSysRef.current.step(dtReal, -upX * gMag, -upY * gMag, hasAtmo, 0, 0);
+          }
+        }
       }
 
       // 推进标题卡淡入淡出计时器
@@ -1062,11 +1327,16 @@ export const FlightView: React.FC = () => {
               trackingStationLevel: curSave.buildings.trackingStation,
               lang,
             });
-          } else if (vessel || eva) {
-            const focusBodyId = eva ? eva.soiBodyId : vessel!.soiBodyId;
+          } else if (vessel || eva || lastKnownFocusRef.current) {
+            const fallbackFocus = lastKnownFocusRef.current;
+            const focusBodyId = eva
+              ? eva.soiBodyId
+              : vessel
+                ? vessel.soiBodyId
+                : fallbackFocus!.soiBodyId;
             const body = CELESTIAL_MAP[focusBodyId] ?? ALL_CELESTIAL_BODIES[3];
-            const originX = eva ? eva.x : vessel!.x;
-            const originY = eva ? eva.y : vessel!.y;
+            const originX = eva ? eva.x : vessel ? vessel.x : fallbackFocus!.x;
+            const originY = eva ? eva.y : vessel ? vessel.y : fallbackFocus!.y;
             const pxPerMeter = flightZoomRef.current;
 
             // 计算太阳方向矢量
@@ -1429,7 +1699,7 @@ export const FlightView: React.FC = () => {
     }
 
     gestureRef.current = {
-      draggingManeuverHandle: null,
+      draggingManeuver: null,
       lastX: sx,
       lastY: sy,
       pinchDist: 0,
@@ -1437,12 +1707,16 @@ export const FlightView: React.FC = () => {
     };
 
     if (mapModeRef.current) {
-      // 检查是否点中了机动节点的 44px 手柄
+      // 检查是否点中了机动节点的 44px 手柄（记录精确屏幕方向单位向量 ux, uy）
       const hitHandle = mapTargetsRef.current.maneuverHandles.find(
-        (mh) => Math.hypot(sx - mh.sx, sy - mh.sy) <= 26
+        (mh) => Math.hypot(sx - mh.sx, sy - mh.sy) <= 28
       );
       if (hitHandle) {
-        gestureRef.current.draggingManeuverHandle = hitHandle.handle;
+        gestureRef.current.draggingManeuver = {
+          handle: hitHandle.handle,
+          ux: hitHandle.ux,
+          uy: hitHandle.uy,
+        };
       }
     } else {
       flightPanPxRef.current.dragging = true;
@@ -1481,15 +1755,33 @@ export const FlightView: React.FC = () => {
     gestureRef.current.lastY = sy;
 
     if (mapModeRef.current) {
-      const hKind = gestureRef.current.draggingManeuverHandle;
-      if (hKind && activeVessel?.maneuverNode) {
+      const dragMn = gestureRef.current.draggingManeuver;
+      if (dragMn && activeVessel?.maneuverNode) {
         const mn = activeVessel.maneuverNode;
-        const delta = (dx - dy) * 2.2;
-        if (hKind === 'prograde') mn.progradeMS += delta;
-        else if (hKind === 'retrograde') mn.progradeMS -= delta;
-        else if (hKind === 'radialOut') mn.radialOutMS += delta;
-        else if (hKind === 'radialIn') mn.radialOutMS -= delta;
-        else if (hKind === 'center') mn.utSec = Math.max(save.utSec + 5, mn.utSec + dx * 4);
+        if (dragMn.handle === 'center') {
+          const poly = mapTargetsRef.current.activeOrbitScreenPolyline;
+          let bestPt: { utGuessSec: number; dist: number } | null = null;
+          for (const pt of poly) {
+            const d = Math.hypot(sx - pt.sx, sy - pt.sy);
+            if (!bestPt || d < bestPt.dist) {
+              bestPt = { utGuessSec: pt.utGuessSec, dist: d };
+            }
+          }
+          if (bestPt && bestPt.dist < 160) {
+            mn.utSec = Math.max(save.utSec + 5, bestPt.utGuessSec);
+          } else {
+            mn.utSec = Math.max(save.utSec + 5, mn.utSec + dx * 4);
+          }
+        } else {
+          // 沿手柄真实屏幕空间外拉单位向量 (ux, uy) 做点积投影：任意轨道方位角向外拉一律增加对应方向速度！
+          const projPx = dx * dragMn.ux + dy * dragMn.uy;
+          const curMag = Math.hypot(mn.progradeMS, mn.radialOutMS);
+          const dv = projPx * (1.6 + 0.012 * curMag);
+          if (dragMn.handle === 'prograde') mn.progradeMS += dv;
+          else if (dragMn.handle === 'retrograde') mn.progradeMS -= dv;
+          else if (dragMn.handle === 'radialOut') mn.radialOutMS += dv;
+          else if (dragMn.handle === 'radialIn') mn.radialOutMS -= dv;
+        }
         setHudTick((t) => t + 1);
       } else {
         mapCamRef.current.panX -= dx / mapCamRef.current.pxPerMeter;
@@ -1505,9 +1797,12 @@ export const FlightView: React.FC = () => {
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const wasMoved = gestureRef.current.moved;
-    const wasDraggingHandle = Boolean(gestureRef.current.draggingManeuverHandle);
+    const wasDraggingHandle = Boolean(gestureRef.current.draggingManeuver);
     pointersRef.current.delete(e.pointerId);
-    gestureRef.current.draggingManeuverHandle = null;
+    gestureRef.current.draggingManeuver = null;
+    if (wasDraggingHandle) {
+      useGameStore.getState().saveNow();
+    }
     if (pointersRef.current.size === 0) {
       flightPanPxRef.current.dragging = false;
       flightPanPxRef.current.releaseMs = performance.now();
@@ -1606,6 +1901,7 @@ export const FlightView: React.FC = () => {
             progradeMS: 0,
             radialOutMS: 0,
           };
+          useGameStore.getState().saveNow();
           setHudTick((t) => t + 1);
           return;
         }
@@ -1717,10 +2013,10 @@ export const FlightView: React.FC = () => {
       }
     }
 
-    // P1-7: 双击实景空白处立即复位标准缩放与中心视角
+    // P1-7: 双击实景空白处立即复位自适应标准缩放与中心视角
     if (isDoubleTap) {
       audioEngine.playUiClick();
-      flightZoomRef.current = 18;
+      flightZoomRef.current = defaultFlightZoomRef.current;
       flightPanPxRef.current.x = 0;
       flightPanPxRef.current.y = 0;
       setHudTick((t) => t + 1);
@@ -1793,32 +2089,6 @@ export const FlightView: React.FC = () => {
           : activeVessel.throttle > 0.2
             ? 'focused'
             : 'calm';
-
-  // 长按分级按钮控制
-  const startStageHold = () => {
-    const started = performance.now();
-    if (stageHoldTimerRef.current) cancelAnimationFrame(stageHoldTimerRef.current);
-    const stepHold = (now: number) => {
-      const p = Math.min(1, (now - started) / 260);
-      setStageHoldProgress(p);
-      if (p >= 1) {
-        setStageHoldProgress(0);
-        stageHoldTimerRef.current = null;
-        executeStage();
-      } else {
-        stageHoldTimerRef.current = requestAnimationFrame(stepHold);
-      }
-    };
-    stageHoldTimerRef.current = requestAnimationFrame(stepHold);
-  };
-
-  const cancelStageHold = () => {
-    if (stageHoldTimerRef.current) {
-      cancelAnimationFrame(stageHoldTimerRef.current);
-      stageHoldTimerRef.current = null;
-    }
-    setStageHoldProgress(0);
-  };
 
   return (
     <div
@@ -2104,7 +2374,7 @@ export const FlightView: React.FC = () => {
           className={`sw-btn ${mapMode ? 'sw-btn-primary' : ''}`}
           onClick={() => {
             audioEngine.playUiClick();
-            setMapMode((m) => !m);
+            toggleMapModeWithAutoFit();
           }}
           style={{ minHeight: 44, minWidth: 92, padding: '0 10px', fontSize: 12 }}
         >
@@ -2116,7 +2386,14 @@ export const FlightView: React.FC = () => {
           type="button"
           className="sw-btn sw-btn-icon"
           aria-label={paused ? 'Play' : 'Pause'}
-          onClick={() => setPaused((p) => !p)}
+          onClick={() => {
+            audioEngine.playUiClick();
+            setPaused((p) => {
+              const next = !p;
+              setPauseMenuOpen(next);
+              return next;
+            });
+          }}
           style={{ width: 44, height: 44, minWidth: 44, minHeight: 44 }}
         >
           <ActionIcon name={paused ? 'play' : 'pause'} size={17} />
@@ -2167,8 +2444,49 @@ export const FlightView: React.FC = () => {
             style={{ minHeight: 44, padding: '0 12px', fontSize: 12 }}
             onClick={() => {
               if (!activeVessel.maneuverNode) return;
-              const targetUt = Math.max(save.utSec, activeVessel.maneuverNode.utSec - 15);
-              const dtJump = targetUt - save.utSec;
+              const rawTargetUt = Math.max(save.utSec, activeVessel.maneuverNode.utSec - 15);
+              let safeTargetUt = rawTargetUt;
+              let clippedByDanger = false;
+
+              // 安全预检：若快进区间途中会坠入大气层或触地，自动裁剪至进入危险高度前的安全时刻
+              const actBody = CELESTIAL_MAP[activeVessel.soiBodyId];
+              if (actBody && rawTargetUt > save.utSec + 1) {
+                const actOrb =
+                  activeVessel.orbit ??
+                  stateToOrbit(
+                    activeVessel.x,
+                    activeVessel.y,
+                    activeVessel.vx,
+                    activeVessel.vy,
+                    actBody,
+                    save.utSec
+                  );
+                const safetyFloorAltM = Math.max(
+                  actBody.atmosphere?.heightM ?? 0,
+                  500
+                );
+                const steps = 64;
+                let lastSafe = save.utSec;
+                for (let s = 1; s <= steps; s++) {
+                  const tTest = save.utSec + ((rawTargetUt - save.utSec) * s) / steps;
+                  const stPos = orbitToState(actOrb, actBody.mu, tTest);
+                  const rSample = Math.hypot(stPos.x, stPos.y);
+                  const elevSample = sampleTerrainElevationM(
+                    actBody,
+                    Math.atan2(stPos.y, stPos.x)
+                  );
+                  const minAllowR =
+                    actBody.radiusM + Math.max(safetyFloorAltM, elevSample + 500);
+                  if (rSample < minAllowR) {
+                    safeTargetUt = lastSafe;
+                    clippedByDanger = true;
+                    break;
+                  }
+                  lastSafe = tTest;
+                }
+              }
+
+              const dtJump = safeTargetUt - save.utSec;
               if (dtJump > 0) {
                 for (const v of save.vessels) {
                   if (
@@ -2182,7 +2500,7 @@ export const FlightView: React.FC = () => {
                   if (!vBody) continue;
                   const orb =
                     v.orbit ?? stateToOrbit(v.x, v.y, v.vx, v.vy, vBody, save.utSec);
-                  const nextState = orbitToState(orb, vBody.mu, targetUt);
+                  const nextState = orbitToState(orb, vBody.mu, safeTargetUt);
                   v.x = nextState.x;
                   v.y = nextState.y;
                   v.vx = nextState.vx;
@@ -2193,10 +2511,18 @@ export const FlightView: React.FC = () => {
                     rNow - (vBody.radiusM + sampleTerrainElevationM(vBody, Math.atan2(v.y, v.x)));
                   v.orbitalSpeedMS = Math.hypot(v.vx, v.vy);
                   v.missionTimeSec += dtJump;
-                  v.orbit = stateToOrbit(v.x, v.y, v.vx, v.vy, vBody, targetUt);
+                  v.orbit = stateToOrbit(v.x, v.y, v.vx, v.vy, vBody, safeTargetUt);
                 }
-                save.utSec = targetUt;
+                save.utSec = safeTargetUt;
                 useGameStore.getState().saveNow();
+              }
+              if (clippedByDanger) {
+                pushToast(
+                  lang === 'zh'
+                    ? '航线途中即将再入大气或接近地表，已自动停止在安全高度前'
+                    : 'Trajectory enters atmosphere/terrain; warp stopped at safe altitude',
+                  'warning'
+                );
               }
               setHudTick((t) => t + 1);
             }}
@@ -2209,6 +2535,7 @@ export const FlightView: React.FC = () => {
             style={{ minHeight: 44, padding: '0 12px', fontSize: 12 }}
             onClick={() => {
               activeVessel.maneuverNode = null;
+              useGameStore.getState().saveNow();
               setHudTick((t) => t + 1);
             }}
           >
@@ -2345,6 +2672,7 @@ export const FlightView: React.FC = () => {
           className="sw-btn"
           onClick={() => {
             audioEngine.stopEngineLoop();
+            useGameStore.getState().saveNow();
             setScreen('spaceCenter');
           }}
           style={{ width: '100%', minHeight: 44, fontSize: 12 }}
@@ -2415,6 +2743,7 @@ export const FlightView: React.FC = () => {
                 style={{ flex: 1, minHeight: 46 }}
                 onClick={() => {
                   selectedFlightPart.deployed = !selectedFlightPart.deployed;
+                  useGameStore.getState().saveNow();
                   setHudTick((t) => t + 1);
                 }}
               >
@@ -2435,6 +2764,7 @@ export const FlightView: React.FC = () => {
                 style={{ flex: 1, minHeight: 46 }}
                 onClick={() => {
                   selectedFlightPart.engineActive = !selectedFlightPart.engineActive;
+                  useGameStore.getState().saveNow();
                   setHudTick((t) => t + 1);
                 }}
               >
@@ -2467,6 +2797,7 @@ export const FlightView: React.FC = () => {
                       : '已切换至大气吸气模态',
                     'info'
                   );
+                  useGameStore.getState().saveNow();
                   setHudTick((t) => t + 1);
                 }}
               >
@@ -2483,12 +2814,17 @@ export const FlightView: React.FC = () => {
                   if (selectedFlightPart.chuteState === 'stowed') {
                     selectedFlightPart.chuteState = 'armed';
                     audioEngine.playParachuteDeploy();
+                    useGameStore.getState().notifyStagePartsActivatedInFlight(
+                      [selectedFlightPart.partId],
+                      activeVessel
+                    );
                   } else if (
                     selectedFlightPart.chuteState === 'semi' ||
                     selectedFlightPart.chuteState === 'full'
                   ) {
                     selectedFlightPart.chuteState = 'cut';
                   }
+                  useGameStore.getState().saveNow();
                   setHudTick((t) => t + 1);
                 }}
               >
@@ -2551,48 +2887,30 @@ export const FlightView: React.FC = () => {
               <button
                 type="button"
                 className="sw-btn"
-                onPointerDown={() => {
-                  controlsRef.current.steerLeft = true;
-                }}
-                onPointerUp={() => {
-                  controlsRef.current.steerLeft = false;
-                }}
-                onPointerCancel={() => {
-                  controlsRef.current.steerLeft = false;
-                }}
-                style={{ width: 64, height: 56 }}
+                {...bindHoldControl((act) => {
+                  controlsRef.current.steerLeft = act;
+                })}
+                style={{ width: 64, height: 56, touchAction: 'none' }}
               >
                 ◀
               </button>
               <button
                 type="button"
                 className="sw-btn"
-                onPointerDown={() => {
-                  controlsRef.current.evaJump = true;
-                }}
-                onPointerUp={() => {
-                  controlsRef.current.evaJump = false;
-                }}
-                onPointerCancel={() => {
-                  controlsRef.current.evaJump = false;
-                }}
-                style={{ width: 64, height: 56 }}
+                {...bindHoldControl((act) => {
+                  controlsRef.current.evaJump = act;
+                })}
+                style={{ width: 64, height: 56, touchAction: 'none' }}
               >
                 ▲
               </button>
               <button
                 type="button"
                 className="sw-btn"
-                onPointerDown={() => {
-                  controlsRef.current.steerRight = true;
-                }}
-                onPointerUp={() => {
-                  controlsRef.current.steerRight = false;
-                }}
-                onPointerCancel={() => {
-                  controlsRef.current.steerRight = false;
-                }}
-                style={{ width: 64, height: 56 }}
+                {...bindHoldControl((act) => {
+                  controlsRef.current.steerRight = act;
+                })}
+                style={{ width: 64, height: 56, touchAction: 'none' }}
               >
                 ▶
               </button>
@@ -2661,7 +2979,11 @@ export const FlightView: React.FC = () => {
                         type="button"
                         onClick={() => {
                           audioEngine.playUiClick();
+                          if (m === 'stability') {
+                            activeVessel.sasTargetAngle = activeVessel.angle;
+                          }
                           activeVessel.sasMode = m;
+                          useGameStore.getState().saveNow();
                           setHudTick((t) => t + 1);
                         }}
                         title={m}
@@ -2703,10 +3025,10 @@ export const FlightView: React.FC = () => {
                   <button
                     type="button"
                     className="sw-btn"
-                    style={{ width: 44, height: 44, minWidth: 44, minHeight: 44, padding: 0 }}
-                    onPointerDown={() => (controlsRef.current.rcsFwd = 1)}
-                    onPointerUp={() => (controlsRef.current.rcsFwd = 0)}
-                    onPointerCancel={() => (controlsRef.current.rcsFwd = 0)}
+                    style={{ width: 44, height: 44, minWidth: 44, minHeight: 44, padding: 0, touchAction: 'none' }}
+                    {...bindHoldControl((act) => {
+                      controlsRef.current.rcsFwd = act ? 1 : 0;
+                    })}
                   >
                     ▲
                   </button>
@@ -2714,50 +3036,44 @@ export const FlightView: React.FC = () => {
                   <button
                     type="button"
                     className="sw-btn"
-                    style={{ width: 44, height: 44, minWidth: 44, minHeight: 44, padding: 0 }}
-                    onPointerDown={() => (controlsRef.current.rcsRight = -1)}
-                    onPointerUp={() => (controlsRef.current.rcsRight = 0)}
-                    onPointerCancel={() => (controlsRef.current.rcsRight = 0)}
+                    style={{ width: 44, height: 44, minWidth: 44, minHeight: 44, padding: 0, touchAction: 'none' }}
+                    {...bindHoldControl((act) => {
+                      controlsRef.current.rcsRight = act ? -1 : 0;
+                    })}
                   >
                     ◀
                   </button>
                   <button
                     type="button"
                     className="sw-btn"
-                    style={{ width: 44, height: 44, minWidth: 44, minHeight: 44, padding: 0 }}
-                    onPointerDown={() => (controlsRef.current.rcsFwd = -1)}
-                    onPointerUp={() => (controlsRef.current.rcsFwd = 0)}
-                    onPointerCancel={() => (controlsRef.current.rcsFwd = 0)}
+                    style={{ width: 44, height: 44, minWidth: 44, minHeight: 44, padding: 0, touchAction: 'none' }}
+                    {...bindHoldControl((act) => {
+                      controlsRef.current.rcsFwd = act ? -1 : 0;
+                    })}
                   >
                     ▼
                   </button>
                   <button
                     type="button"
                     className="sw-btn"
-                    style={{ width: 44, height: 44, minWidth: 44, minHeight: 44, padding: 0 }}
-                    onPointerDown={() => (controlsRef.current.rcsRight = 1)}
-                    onPointerUp={() => (controlsRef.current.rcsRight = 0)}
-                    onPointerCancel={() => (controlsRef.current.rcsRight = 0)}
+                    style={{ width: 44, height: 44, minWidth: 44, minHeight: 44, padding: 0, touchAction: 'none' }}
+                    {...bindHoldControl((act) => {
+                      controlsRef.current.rcsRight = act ? 1 : 0;
+                    })}
                   >
                     ▶
                   </button>
                 </div>
               )}
 
-              {/* 左转 / 右转 84×84 大触控力矩按钮（05 文档 6.2 节） */}
+              {/* 左转 / 右转 84×84 大触控力矩按钮（带指针捕获，滑出按钮边界松手绝不卡死） */}
               <div style={{ display: 'flex', gap: 10 }}>
                 <button
                   type="button"
                   className="sw-glass-panel"
-                  onPointerDown={() => {
-                    controlsRef.current.steerLeft = true;
-                  }}
-                  onPointerUp={() => {
-                    controlsRef.current.steerLeft = false;
-                  }}
-                  onPointerCancel={() => {
-                    controlsRef.current.steerLeft = false;
-                  }}
+                  {...bindHoldControl((act) => {
+                    controlsRef.current.steerLeft = act;
+                  })}
                   style={{
                     width: 84,
                     height: 84,
@@ -2771,6 +3087,7 @@ export const FlightView: React.FC = () => {
                     justifyContent: 'center',
                     gap: 4,
                     cursor: 'pointer',
+                    touchAction: 'none',
                   }}
                 >
                   <ActionIcon name="rotateLeft" size={28} />
@@ -2780,15 +3097,9 @@ export const FlightView: React.FC = () => {
                 <button
                   type="button"
                   className="sw-glass-panel"
-                  onPointerDown={() => {
-                    controlsRef.current.steerRight = true;
-                  }}
-                  onPointerUp={() => {
-                    controlsRef.current.steerRight = false;
-                  }}
-                  onPointerCancel={() => {
-                    controlsRef.current.steerRight = false;
-                  }}
+                  {...bindHoldControl((act) => {
+                    controlsRef.current.steerRight = act;
+                  })}
                   style={{
                     width: 84,
                     height: 84,
@@ -2802,6 +3113,7 @@ export const FlightView: React.FC = () => {
                     justifyContent: 'center',
                     gap: 4,
                     cursor: 'pointer',
+                    touchAction: 'none',
                   }}
                 >
                   <ActionIcon name="rotateRight" size={28} />
@@ -2830,18 +3142,18 @@ export const FlightView: React.FC = () => {
             zIndex: 30,
           }}
         >
-          {/* 2D 姿态仪表盘 SVG */}
+          {/* 2D 姿态仪表盘 SVG（固定当地天顶蓝天/天底棕地地平线，船头指针与顺行矢量精准对应真实俯仰角） */}
           {(() => {
             const localUp = Math.atan2(activeVessel.y, activeVessel.x);
-            const relPitchRad = activeVessel.angle - localUp; // 0 为垂直天顶朝上
-            const velAngle =
-              Math.hypot(activeVessel.vx, activeVessel.vy) > 0.5
-                ? Math.atan2(activeVessel.vy, activeVessel.vx) - localUp
-                : 0;
-            const proX = 44 - Math.sin(velAngle) * 30;
-            const proY = 44 - Math.cos(velAngle) * 30;
-            const noseX = 44 - Math.sin(relPitchRad) * 30;
-            const noseY = 44 - Math.cos(relPitchRad) * 30;
+            const relPitchRad = activeVessel.angle - localUp; // 0 为垂直天顶朝上，-π/2 为向东水平飞行
+            const hasVel = Math.hypot(activeVessel.vx, activeVessel.vy) > 0.5;
+            const velAngle = hasVel
+              ? Math.atan2(activeVessel.vy, activeVessel.vx) - localUp
+              : 0;
+            const proX = 44 - Math.sin(velAngle) * 29;
+            const proY = 44 - Math.cos(velAngle) * 29;
+            const noseX = 44 - Math.sin(relPitchRad) * 31;
+            const noseY = 44 - Math.cos(relPitchRad) * 31;
 
             return (
               <svg width={88} height={88} viewBox="0 0 88 88" style={{ flexShrink: 0 }}>
@@ -2851,17 +3163,25 @@ export const FlightView: React.FC = () => {
                   </clipPath>
                 </defs>
                 <g clipPath="url(#navClip)">
-                  <g transform={`rotate(${(relPitchRad * 180) / Math.PI} 44 44)`}>
-                    <rect x="0" y="0" width="88" height="44" fill="#1F5E9C" />
-                    <rect x="0" y="44" width="88" height="44" fill="#6E4726" />
-                    <line x1="0" y1="44" x2="88" y2="44" stroke="#FFFFFF" strokeWidth="1.5" />
-                  </g>
+                  <rect x="0" y="0" width="88" height="44" fill="#1F5E9C" />
+                  <rect x="0" y="44" width="88" height="44" fill="#6E4726" />
+                  <line x1="28" y1="29" x2="60" y2="29" stroke="rgba(255,255,255,0.28)" strokeWidth="1" />
+                  <line x1="33" y1="17" x2="55" y2="17" stroke="rgba(255,255,255,0.22)" strokeWidth="1" />
+                  <line x1="28" y1="59" x2="60" y2="59" stroke="rgba(255,255,255,0.22)" strokeWidth="1" />
+                  <line x1="0" y1="44" x2="88" y2="44" stroke="#FFFFFF" strokeWidth="1.5" />
+                  <line x1="44" y1="6" x2="44" y2="82" stroke="rgba(255,255,255,0.16)" strokeWidth="1" strokeDasharray="2 3" />
                 </g>
                 <circle cx="44" cy="44" r="38" fill="none" stroke={UI_COLORS.border} strokeWidth="2.5" />
                 {/* 顺行速度标记 */}
-                <circle cx={proX} cy={proY} r="4.5" fill="none" stroke={UI_COLORS.attitudePrograde} strokeWidth="2" />
+                {hasVel && (
+                  <g>
+                    <circle cx={proX} cy={proY} r="4.5" fill="none" stroke={UI_COLORS.attitudePrograde} strokeWidth="2" />
+                    <circle cx={proX} cy={proY} r="1.3" fill={UI_COLORS.attitudePrograde} />
+                  </g>
+                )}
                 {/* 船头指向线 */}
-                <line x1="44" y1="44" x2={noseX} y2={noseY} stroke="#FFFFFF" strokeWidth="2.4" strokeLinecap="round" />
+                <line x1="44" y1="44" x2={noseX} y2={noseY} stroke="#FFFFFF" strokeWidth="2.6" strokeLinecap="round" />
+                <circle cx={noseX} cy={noseY} r="2.2" fill="#FFFFFF" />
                 <circle cx="44" cy="44" r="3" fill={UI_COLORS.warning} />
               </svg>
             );
@@ -2873,7 +3193,13 @@ export const FlightView: React.FC = () => {
               type="button"
               onClick={() => {
                 audioEngine.playUiClick();
-                activeVessel.sasMode = activeVessel.sasMode === 'off' ? 'stability' : 'off';
+                if (activeVessel.sasMode === 'off') {
+                  activeVessel.sasTargetAngle = activeVessel.angle;
+                  activeVessel.sasMode = 'stability';
+                } else {
+                  activeVessel.sasMode = 'off';
+                }
+                useGameStore.getState().saveNow();
                 setHudTick((t) => t + 1);
               }}
               style={{
@@ -3098,9 +3424,11 @@ export const FlightView: React.FC = () => {
                 const up = () => {
                   window.removeEventListener('pointermove', mv);
                   window.removeEventListener('pointerup', up);
+                  window.removeEventListener('pointercancel', up);
                 };
                 window.addEventListener('pointermove', mv);
                 window.addEventListener('pointerup', up);
+                window.addEventListener('pointercancel', up);
               }}
               style={{
                 position: 'relative',
@@ -3195,19 +3523,23 @@ export const FlightView: React.FC = () => {
             </button>
           </div>
 
-          {/* 86×86 px 分级点火大按钮 (鼠标单击即发 / 触控长按 0.26s 琥珀进度环防误触) */}
+          {/* 86×86 px 分级点火大按钮 (触屏与鼠标统一一点即发，内置 220ms 防连跳保护) */}
           <button
             type="button"
             data-tutorial="flight-stage"
             onPointerDown={(e) => {
-              if (e.pointerType === 'touch') {
-                startStageHold();
-              } else {
-                executeStage();
-              }
+              if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
+              e.preventDefault();
+              stagePointerHandledRef.current = true;
+              executeStage();
             }}
-            onPointerUp={cancelStageHold}
-            onPointerCancel={cancelStageHold}
+            onClick={(e) => {
+              if (stagePointerHandledRef.current || e.detail > 0) {
+                stagePointerHandledRef.current = false;
+                return;
+              }
+              executeStage();
+            }}
             style={{
               position: 'relative',
               width: 86,
@@ -3225,26 +3557,9 @@ export const FlightView: React.FC = () => {
               gap: 3,
               cursor: 'pointer',
               boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+              touchAction: 'manipulation',
             }}
           >
-            {stageHoldProgress > 0 && (
-              <svg
-                width={86}
-                height={86}
-                style={{ position: 'absolute', inset: -2, pointerEvents: 'none' }}
-              >
-                <circle
-                  cx="43"
-                  cy="43"
-                  r="39"
-                  fill="none"
-                  stroke={UI_COLORS.milestoneGold}
-                  strokeWidth="4"
-                  strokeDasharray={245}
-                  strokeDashoffset={245 * (1 - stageHoldProgress)}
-                />
-              </svg>
-            )}
             <ActionIcon name="launch" size={26} color={UI_COLORS.warning} />
             <span style={{ fontSize: 12.5, fontWeight: 800, letterSpacing: '0.05em' }}>
               {lang === 'zh' ? '分级点火' : 'STAGE'}
@@ -3255,6 +3570,215 @@ export const FlightView: React.FC = () => {
           </button>
         </div>
       )}
+
+      {/* 飞行暂停与任务回退菜单模态窗 */}
+      <ModalDialog
+        open={pauseMenuOpen && !isVesselDestroyed}
+        title={lang === 'zh' ? '任务飞行已暂停' : 'Flight Paused'}
+        width={430}
+        onClose={() => {
+          setPauseMenuOpen(false);
+          setPaused(false);
+        }}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <button
+            type="button"
+            className="sw-btn sw-btn-primary"
+            style={{ width: '100%', minHeight: 46 }}
+            onClick={() => {
+              audioEngine.playUiClick();
+              setPauseMenuOpen(false);
+              setPaused(false);
+            }}
+          >
+            <ActionIcon name="play" size={16} />
+            <span>{lang === 'zh' ? '继续任务飞行' : 'Resume Flight'}</span>
+          </button>
+
+          {preLaunchSnapshot && (
+            <>
+              <button
+                type="button"
+                className="sw-btn sw-btn-launch"
+                style={{ width: '100%', minHeight: 46 }}
+                onClick={() => {
+                  audioEngine.stopEngineLoop();
+                  audioEngine.playUiClick();
+                  if (revertToLaunch()) {
+                    resetFlightTransientUiState();
+                  }
+                }}
+              >
+                <ActionIcon name="launch" size={16} />
+                <span>
+                  {lang === 'zh'
+                    ? '重新发射（退回发射台 / 跑道起点）'
+                    : 'Revert to Launch'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className="sw-btn"
+                style={{
+                  width: '100%',
+                  minHeight: 46,
+                  borderColor: UI_COLORS.milestoneGold,
+                  color: UI_COLORS.milestoneGold,
+                }}
+                onClick={() => {
+                  audioEngine.stopEngineLoop();
+                  audioEngine.playUiClick();
+                  setPauseMenuOpen(false);
+                  setPaused(false);
+                  revertToEditor();
+                }}
+              >
+                <span>
+                  {lang === 'zh'
+                    ? '回退至组装车间（退还本次试飞经费）'
+                    : 'Revert to Editor (Refund)'}
+                </span>
+              </button>
+            </>
+          )}
+
+          <button
+            type="button"
+            className="sw-btn"
+            style={{ width: '100%', minHeight: 46 }}
+            onClick={() => {
+              audioEngine.playUiClick();
+              setSettingsOpen(true);
+            }}
+          >
+            <ActionIcon name="settings" size={16} />
+            <span>{lang === 'zh' ? '系统与视听设置' : 'Settings'}</span>
+          </button>
+
+          <button
+            type="button"
+            className="sw-btn"
+            style={{ width: '100%', minHeight: 46 }}
+            onClick={() => {
+              audioEngine.stopEngineLoop();
+              useGameStore.getState().saveNow();
+              setPauseMenuOpen(false);
+              setPaused(false);
+              setScreen('spaceCenter');
+            }}
+          >
+            <span>
+              {lang === 'zh'
+                ? '保存飞行进度并返回赤道星港'
+                : 'Save & Return to Space Center'}
+            </span>
+          </button>
+        </div>
+      </ModalDialog>
+
+      {/* 载具全毁爆炸后的飞行事故结算与一键回退弹窗 */}
+      <ModalDialog
+        open={isVesselDestroyed}
+        title={lang === 'zh' ? '飞行事故报告 · 载具已损毁' : 'Flight Report · Vessel Destroyed'}
+        width={460}
+        onClose={() => acknowledgeVesselDestroyed('spaceCenter')}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div
+            style={{
+              padding: '12px 14px',
+              borderRadius: 11,
+              backgroundColor: 'rgba(255, 90, 95, 0.12)',
+              border: `1px solid ${UI_COLORS.danger}66`,
+              fontSize: 13.5,
+              color: UI_COLORS.textPrimary,
+              lineHeight: 1.55,
+            }}
+          >
+            <div>
+              {lang === 'zh'
+                ? `「${lastKnownFocusRef.current?.vesselName ?? '当前航天器'}」在任务用时 ${formatMissionTime(lastKnownFocusRef.current?.missionTimeSec ?? 0)} 时因高速撞击或极端气动热负荷解体损毁。`
+                : `The spacecraft was destroyed at MET ${formatMissionTime(lastKnownFocusRef.current?.missionTimeSec ?? 0)} due to impact or thermal overload.`}
+            </div>
+            {preLaunchSnapshot && (
+              <div style={{ fontSize: 12, color: UI_COLORS.textSecondary, marginTop: 6 }}>
+                {lang === 'zh'
+                  ? '你可以直接退回本次发射起点重试，或回退至组装车间调整分级、推重比与降落伞配置（试飞经费全额退还）。'
+                  : 'You may revert to launch or return to the editor with a full refund to adjust your design.'}
+              </div>
+            )}
+          </div>
+
+          {preLaunchSnapshot && (
+            <>
+              <button
+                type="button"
+                className="sw-btn sw-btn-launch"
+                style={{ width: '100%', minHeight: 46 }}
+                onClick={() => {
+                  audioEngine.stopEngineLoop();
+                  audioEngine.playUiClick();
+                  if (revertToLaunch()) {
+                    resetFlightTransientUiState();
+                  }
+                }}
+              >
+                <ActionIcon name="launch" size={16} />
+                <span>
+                  {lang === 'zh' ? '重新发射（退回发射台 / 跑道）' : 'Revert to Launch'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className="sw-btn sw-btn-primary"
+                style={{ width: '100%', minHeight: 46 }}
+                onClick={() => {
+                  audioEngine.stopEngineLoop();
+                  audioEngine.playUiClick();
+                  setPauseMenuOpen(false);
+                  setPaused(false);
+                  revertToEditor();
+                }}
+              >
+                <span>
+                  {lang === 'zh'
+                    ? '回退至组装车间修改设计（退还经费）'
+                    : 'Revert to Editor (Modify & Refund)'}
+                </span>
+              </button>
+            </>
+          )}
+
+          {!preLaunchSnapshot && (
+            <button
+              type="button"
+              className="sw-btn sw-btn-primary"
+              style={{ width: '100%', minHeight: 46 }}
+              onClick={() => {
+                audioEngine.stopEngineLoop();
+                acknowledgeVesselDestroyed('vab');
+              }}
+            >
+              <span>{lang === 'zh' ? '前往组装车间改进设计' : 'Go to Vehicle Assembly'}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            className="sw-btn"
+            style={{ width: '100%', minHeight: 46 }}
+            onClick={() => {
+              audioEngine.stopEngineLoop();
+              acknowledgeVesselDestroyed('spaceCenter');
+            }}
+          >
+            <span>{lang === 'zh' ? '确认损失并返回赤道星港' : 'Confirm & Return to Space Center'}</span>
+          </button>
+        </div>
+      </ModalDialog>
 
       {/* EVA 插旗纪念弹窗 */}
       <ModalDialog

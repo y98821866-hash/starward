@@ -554,11 +554,11 @@ const LIQUID_ENGINE_PARTS: PartDefinition[] = [
     resolve: (_variant: PartVariantConfig): ResolvedPartGeometry => {
       // 07 文档 2.4：ENG-11 主宰 | L | 总高 3.60 | 安装板 0.16 | 机体宽 2.00 | 喷管出口 2.60 | 喷管长 1.90
       const engineSpec: EngineSpec = {
-        thrustSeaLevelKN: 1420,
-        thrustVacuumKN: 1600,
+        thrustSeaLevelKN: 2350,
+        thrustVacuumKN: 2650,
         ispSeaLevel: 285,
         ispVacuum: 315,
-        gimbalMaxDeg: 2,
+        gimbalMaxDeg: 3,
         throttleable: true,
         minThrottle: 0.0,
         propellants: { ...BIPROP_RATIO },
@@ -656,11 +656,11 @@ const LIQUID_ENGINE_PARTS: PartDefinition[] = [
       const fronts = [-1.25, 1.25];
       const backs = [-0.45, 0.45];
       const engineSpec: EngineSpec = {
-        thrustSeaLevelKN: 3750,
-        thrustVacuumKN: 4100,
+        thrustSeaLevelKN: 4950,
+        thrustVacuumKN: 5450,
         ispSeaLevel: 295,
         ispVacuum: 322,
-        gimbalMaxDeg: 2,
+        gimbalMaxDeg: 3,
         throttleable: true,
         minThrottle: 0.0,
         propellants: { ...BIPROP_RATIO },
@@ -712,11 +712,11 @@ const LIQUID_ENGINE_PARTS: PartDefinition[] = [
       const fronts = [-2.925, -1.95, -0.975, 0, 0.975, 1.95, 2.925];
       const backs = [-2.4375, -1.4625, -0.4875, 0.4875, 1.4625, 2.4375];
       const engineSpec: EngineSpec = {
-        thrustSeaLevelKN: 8800,
-        thrustVacuumKN: 9600,
+        thrustSeaLevelKN: 13800,
+        thrustVacuumKN: 15200,
         ispSeaLevel: 305,
         ispVacuum: 335,
-        gimbalMaxDeg: 1,
+        gimbalMaxDeg: 3,
         throttleable: true,
         minThrottle: 0.04,
         propellants: { ...BIPROP_RATIO },

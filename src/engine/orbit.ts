@@ -89,32 +89,64 @@ export function stateToOrbit(
   };
 }
 
-/** 求解椭圆开普勒方程 E - e*sin(E) = M */
+/** 求解椭圆开普勒方程 E - e*sin(E) = M（带区间保底牛顿混合法，e -> 0.999999 依然 100% 精确收敛） */
 export function solveEllipticKepler(MInput: number, e: number): number {
   const M = wrapAnglePi(MInput);
-  let E = e < 0.8 ? M + e * Math.sin(M) : M >= 0 ? Math.PI : -Math.PI;
-  for (let i = 0; i < 10; i++) {
+  if (Math.abs(M) < 1e-14) return 0;
+
+  let lo = M < 0 ? -Math.PI : 0;
+  let hi = M < 0 ? 0 : Math.PI;
+  let E: number;
+  if (e < 0.8) {
+    E = M + e * Math.sin(M);
+  } else if (Math.abs(M) < 0.45) {
+    E = Math.cbrt(6 * M);
+  } else {
+    E = M + 0.85 * e * Math.sign(M);
+  }
+  E = Math.max(lo, Math.min(hi, E));
+
+  for (let i = 0; i < 18; i++) {
     const f = E - e * Math.sin(E) - M;
+    if (Math.abs(f) < 1e-13) break;
+    if (f < 0) lo = E;
+    else hi = E;
+
     const fp = 1 - e * Math.cos(E);
-    const dE = f / Math.max(1e-8, fp);
-    E -= dE;
-    if (Math.abs(dE) < 1e-13) break;
+    let nextE = fp > 1e-9 ? E - f / fp : 0.5 * (lo + hi);
+    if (nextE <= lo || nextE >= hi) {
+      nextE = 0.5 * (lo + hi);
+    }
+    if (Math.abs(nextE - E) < 1e-13) {
+      E = nextE;
+      break;
+    }
+    E = nextE;
   }
   return E;
 }
 
-/** 求解双曲开普勒方程 e*sinh(H) - H = M */
+/** 求解双曲开普勒方程 e*sinh(H) - H = M（卡丹三次闭式初值 + 对数渐近初值，彻底消除 e -> 1+ 近抛物发散） */
 export function solveHyperbolicKepler(M: number, e: number): number {
-  let H =
-    Math.abs(M) > 5
-      ? Math.sign(M) * Math.log((2 * Math.abs(M)) / e + 1.8)
-      : M / Math.max(0.1, e - 1);
-  for (let i = 0; i < 12; i++) {
+  if (Math.abs(M) < 1e-14) return 0;
+  let H: number;
+  if (Math.abs(M) <= 2 * e) {
+    // 小/中平近点角三次泰勒近似: (e/6)*H^3 + (e - 1)*H - M = 0
+    const p = (2 * Math.max(0, e - 1)) / e;
+    const q = (3 * M) / e;
+    const disc = Math.sqrt(q * q + p * p * p);
+    H = Math.cbrt(q + disc) + Math.cbrt(q - disc);
+  } else {
+    H = Math.sign(M) * Math.log((2 * Math.abs(M)) / e + 1.8);
+  }
+
+  for (let i = 0; i < 18; i++) {
     const sh = Math.sinh(H);
     const ch = Math.cosh(H);
     const f = e * sh - H - M;
-    const fp = e * ch - 1;
-    const dH = Math.max(-2.5, Math.min(2.5, f / Math.max(1e-8, fp)));
+    if (Math.abs(f) < 1e-12) break;
+    const fp = Math.max(1e-9, e * ch - 1);
+    const dH = Math.max(-3.0, Math.min(3.0, f / fp));
     H -= dH;
     if (Math.abs(dH) < 1e-12) break;
   }

@@ -227,6 +227,10 @@ export interface Vessel {
   /** 操控状态 */
   throttle: number; // 0 ~ 1
   sasMode: SASMode;
+  /** SAS stability 姿态保持目标锁定角 (rad) */
+  sasTargetAngle?: number;
+  /** 本艘载具任务途中曾进入过的所有天体 ID 集合（用于准确判定月球采样返回等跨天体往返里程碑） */
+  visitedBodies?: string[];
   rcsEnabled: boolean;
   lightsEnabled: boolean;
   gearDeployed: boolean;
