@@ -7,6 +7,18 @@ import {
 } from '../types';
 import { formatDistance } from '../utils/format';
 
+/** 黑白线稿主题：任何传入的类别色统一换算为灰阶 hex */
+function toGrayHex(input: string): string {
+  const m = /^#?([0-9a-fA-F]{6})/.exec(String(input).trim());
+  if (!m) return '#e6e6e6';
+  const r = parseInt(m[1].slice(0, 2), 16);
+  const g = parseInt(m[1].slice(2, 4), 16);
+  const b = parseInt(m[1].slice(4, 6), 16);
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  const v = Math.round((0.6 + 0.4 * lum) * 255).toString(16).padStart(2, '0');
+  return '#' + v + v + v;
+}
+
 export interface ActiveTitleCardState {
   event: TitleCardEvent;
   elapsedSec: number;
@@ -157,7 +169,7 @@ export class TitleCardController {
       key: `soi:${opts.bodyId}`,
       categoryTextZh: '天体 · 引力范围',
       categoryTextEn: 'CELESTIAL · SPHERE OF INFLUENCE',
-      categoryColor: opts.themeColor,
+      categoryColor: toGrayHex(opts.themeColor),
       titleZh: opts.nameZh,
       titleEn: opts.nameEn.toUpperCase().split('').join(' '),
       infoLineZh: `进入引力范围 · 半径 ${Math.round(opts.radiusKm)} km · 表面重力 ${opts.gravityMS2.toFixed(2)} m/s²`,
@@ -197,7 +209,7 @@ export class TitleCardController {
       key: opts.key,
       categoryTextZh: '轨道状态',
       categoryTextEn: 'ORBITAL REGIME',
-      categoryColor: colorMap[opts.statusKind],
+      categoryColor: toGrayHex(colorMap[opts.statusKind]),
       titleZh: opts.titleZh,
       titleEn: opts.titleEn,
       infoLineZh: opts.infoLineZh,
@@ -242,7 +254,7 @@ export class TitleCardController {
       key: `touchdown:${opts.regionNameEn}`,
       categoryTextZh: `── ${verbZh} ──`,
       categoryTextEn: `── ${verbEn} ──`,
-      categoryColor: cat.color,
+      categoryColor: toGrayHex(cat.color),
       titleZh: `${verbZh}于 ${opts.regionNameZh}`,
       titleEn: opts.regionNameEn,
       infoLineZh: `接地速度 ${opts.touchdownSpeedMS.toFixed(1)} m/s${noteZh}`,
@@ -386,7 +398,7 @@ export class TitleCardController {
           key: opts.biomeKey,
           categoryTextZh: `── 地貌 · ${catSpec.nameZh} ──`,
           categoryTextEn: `── BIOME · ${catSpec.nameEn.toUpperCase()} ──`,
-          categoryColor: catSpec.color,
+          categoryColor: toGrayHex(catSpec.color),
           titleZh: opts.biomeNameZh,
           titleEn: opts.biomeNameEn,
           infoLineZh: `${opts.bodyNameZh} · 海拔 ${formatDistance(Math.max(0, Math.round(opts.altitudeM)))}`,
