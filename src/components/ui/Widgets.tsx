@@ -80,7 +80,7 @@ export const ToggleSwitch: React.FC<{
             width: 22,
             height: 22,
             borderRadius: '50%',
-            backgroundColor: '#FFFFFF',
+            backgroundColor: '#ffffff',
             transition: 'left 160ms var(--ease-out-std)',
           }}
         />
@@ -186,8 +186,8 @@ export const SliderControl: React.FC<{
             width: 24,
             height: 24,
             borderRadius: '50%',
-            backgroundColor: '#FFFFFF',
-            boxShadow: '0 2px 6px rgba(0,0,0,0.45)',
+            backgroundColor: '#ffffff',
+            boxShadow: '0 2px 6px rgba(0, 0, 0, 0.45)',
             pointerEvents: 'none',
           }}
         />
@@ -237,7 +237,7 @@ export function SegmentedSelect<T extends string>({
               justifyContent: 'center',
               gap: 4,
               border: 'none',
-              backgroundColor: active ? 'rgba(61, 165, 255, 0.22)' : 'transparent',
+              backgroundColor: active ? 'rgba(185, 185, 185, 0.22)' : 'transparent',
               color: opt.locked
                 ? UI_COLORS.textDisabled
                 : active
@@ -279,7 +279,7 @@ export const ResourceBarRow: React.FC<{
         gap: 8,
         padding: '0 8px',
         borderRadius: 6,
-        backgroundColor: isCriticalLow || isEmpty ? 'rgba(255, 90, 95, 0.14)' : 'transparent',
+        backgroundColor: isCriticalLow || isEmpty ? 'rgba(182, 182, 182, 0.14)' : 'transparent',
       }}
     >
       <ResourceIcon type={type} size={18} />
@@ -337,7 +337,7 @@ export const ModalDialog: React.FC<{
       style={{
         position: 'fixed',
         inset: 0,
-        backgroundColor: 'rgba(5, 8, 15, 0.65)',
+        backgroundColor: 'rgba(2, 2, 2, 0.65)',
         backdropFilter: 'blur(5px)',
         WebkitBackdropFilter: 'blur(5px)',
         display: 'flex',

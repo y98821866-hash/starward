@@ -642,14 +642,34 @@ export const VABEditor: React.FC = () => {
           })[0];
       if (radialHost) {
         const hGeo = PART_CATALOG[radialHost.partId]!.resolve(radialHost.variant);
+        const isSphMode = curBp.facility === 'sph';
+        const isDorsalFin =
+          isSphMode &&
+          (def.id === 'AER-10' || def.id === 'AER-01' || def.id === 'AER-02' || def.id === 'AER-03');
+        const isSideWingOverlay =
+          isSphMode &&
+          (def.id === 'AER-05' ||
+            def.id === 'AER-06' ||
+            def.id === 'AER-07' ||
+            def.id === 'AER-08' ||
+            def.id === 'AER-09');
+        const targetCursorX = isSideWingOverlay
+          ? radialHost.x + hGeo.width * 0.18
+          : isDorsalFin
+            ? radialHost.x - hGeo.width / 2 - geo.width / 2
+            : radialHost.x + hGeo.width / 2 + geo.width / 2;
+        const targetCursorY = isDorsalFin
+          ? radialHost.y - Math.max(0, hGeo.height * 0.22)
+          : radialHost.y;
+
         bestSnap = findBestAttachmentSnap({
           blueprint: curBp,
           partCatalog: PART_CATALOG,
           draggingPartId: def.id,
           draggingVariant: initVariant,
           draggingRotation: 0,
-          cursorX: radialHost.x + hGeo.width / 2 + geo.width / 2,
-          cursorY: radialHost.y,
+          cursorX: targetCursorX,
+          cursorY: targetCursorY,
           maxSnapDistM: Math.max(1.2, geo.width + 0.6),
         });
       }
@@ -685,6 +705,7 @@ export const VABEditor: React.FC = () => {
       parentNodeId: bestSnap.parentNodeId,
       attachedNodeId: bestSnap.attachedNodeId,
       stageIndex: 0,
+      initialDeployed: curBp.facility === 'sph' && Boolean(def.capabilities.landingGear) ? true : undefined,
     };
     const addedParts: PlacedPart[] = [primaryPart];
     if (shouldCreateMirror && mirrorId) {
@@ -1048,6 +1069,7 @@ export const VABEditor: React.FC = () => {
           parentNodeId: cur.snap?.parentNodeId,
           attachedNodeId: cur.snap?.attachedNodeId,
           stageIndex: 0,
+          initialDeployed: curBp.facility === 'sph' && Boolean(def.capabilities.landingGear) ? true : undefined,
         };
 
         const addedParts: PlacedPart[] = [primaryPart];
@@ -1316,7 +1338,8 @@ export const VABEditor: React.FC = () => {
         ctx.rotate(-p.rotation);
         renderResolvedPart(ctx, def, p.variant, geo, pxPerMeter, {
           mirrored: p.mirrored,
-          deployProgress: p.initialDeployed ? 1 : 0,
+          deployProgress:
+            (p.initialDeployed ?? (isSph && Boolean(def.capabilities.landingGear))) ? 1 : 0,
           fairingAlpha: def.capabilities.isFairing ? 0.42 : 1.0,
           batteryRatio: 1,
           hasInterstageShroud: hasLowerChild,
@@ -1347,7 +1370,7 @@ export const VABEditor: React.FC = () => {
         const x2 = dst.x;
         const y2 = -dst.y;
         ctx.save();
-        ctx.strokeStyle = kind === 'fuelLine' ? '#F2A541' : '#A8B5C8';
+        ctx.strokeStyle = kind === 'fuelLine' ? '#cfcfcf' : '#d0d0d0';
         ctx.lineWidth = Math.max(0.06, 3 / pxPerMeter);
         ctx.beginPath();
         ctx.moveTo(x1, y1);
@@ -1362,7 +1385,7 @@ export const VABEditor: React.FC = () => {
           const sz = Math.max(0.11, 5 / pxPerMeter);
           ctx.translate(mx, my);
           ctx.rotate(ang);
-          ctx.fillStyle = '#FFF6D8';
+          ctx.fillStyle = '#f9f9f9';
           ctx.beginPath();
           ctx.moveTo(sz, 0);
           ctx.lineTo(-sz * 0.7, -sz * 0.65);
@@ -1399,9 +1422,9 @@ export const VABEditor: React.FC = () => {
 
             ctx.beginPath();
             ctx.arc(nx, ny, rM, 0, Math.PI * 2);
-            ctx.fillStyle = isOcc ? 'rgba(130, 155, 190, 0.35)' : 'rgba(76, 216, 132, 0.85)';
+            ctx.fillStyle = isOcc ? 'rgba(190, 190, 190, 0.35)' : 'rgba(199, 199, 199, 0.85)';
             ctx.fill();
-            ctx.strokeStyle = '#FFFFFF';
+            ctx.strokeStyle = '#ffffff';
             ctx.lineWidth = 1.2 / pxPerMeter;
             ctx.stroke();
           }
@@ -1420,6 +1443,7 @@ export const VABEditor: React.FC = () => {
           ctx.rotate(-drag.rotation);
           renderResolvedPart(ctx, dDef, drag.variant, dGeo, pxPerMeter, {
             mirrored: drag.snap?.mirrored ?? false,
+            deployProgress: isSph && dDef.capabilities.landingGear ? 1 : 0,
             fairingAlpha: 0.45,
             batteryRatio: 1,
             timeSec: nowSec,
@@ -1485,7 +1509,7 @@ export const VABEditor: React.FC = () => {
           // 1. 背景绘制（蓝图精确工程网格 vs 总装机库钢架暖灯）
           const isHangarBg = save.settings.vabBackgroundMode === 'hangar';
           if (!isHangarBg) {
-            ctx.fillStyle = '#0F1B2D';
+            ctx.fillStyle = '#080808';
             ctx.fillRect(0, 0, w, h);
 
             const tl = screenToWorld(0, 0, w, h, cam);
@@ -1497,7 +1521,7 @@ export const VABEditor: React.FC = () => {
 
             // 1m 细网格（缩放 >= 14 px/m 时显示，兼容 VAB 竖向与 SPH 横向旋转 90° 坐标系！）
             if (cam.scale >= 14) {
-              ctx.strokeStyle = 'rgba(61, 165, 255, 0.09)';
+              ctx.strokeStyle = 'rgba(185, 185, 185, 0.09)';
               ctx.lineWidth = 1;
               ctx.beginPath();
               for (let x = minWX; x <= maxWX; x++) {
@@ -1526,7 +1550,7 @@ export const VABEditor: React.FC = () => {
             }
 
             // 5m 主工程网格线
-            ctx.strokeStyle = 'rgba(61, 165, 255, 0.21)';
+            ctx.strokeStyle = 'rgba(185, 185, 185, 0.21)';
             ctx.lineWidth = 1;
             ctx.beginPath();
             for (let x = Math.floor(minWX / 5) * 5; x <= maxWX; x += 5) {
@@ -1553,22 +1577,22 @@ export const VABEditor: React.FC = () => {
           } else {
             // 暖光总装车间背景
             const hg = ctx.createLinearGradient(0, 0, 0, h);
-            hg.addColorStop(0, '#141B26');
-            hg.addColorStop(0.65, '#1E2837');
-            hg.addColorStop(1, '#232B35');
+            hg.addColorStop(0, '#080808');
+            hg.addColorStop(0.65, '#0c0c0c');
+            hg.addColorStop(1, '#0d0d0d');
             ctx.fillStyle = hg;
             ctx.fillRect(0, 0, w, h);
 
             // 顶部高空暖光聚光灯束
             const spotX = drawerWidthPx + (w - drawerWidthPx) * 0.5;
             const beam = ctx.createRadialGradient(spotX, 20, 20, spotX, h * 0.5, h * 0.75);
-            beam.addColorStop(0, 'rgba(255, 226, 175, 0.14)');
-            beam.addColorStop(1, 'rgba(255, 226, 175, 0)');
+            beam.addColorStop(0, 'rgba(239, 239, 239, 0.14)');
+            beam.addColorStop(1, 'rgba(239, 239, 239, 0)');
             ctx.fillStyle = beam;
             ctx.fillRect(0, 0, w, h);
 
             // 钢结构立柱剪影
-            ctx.strokeStyle = 'rgba(120, 140, 168, 0.14)';
+            ctx.strokeStyle = 'rgba(180, 180, 180, 0.14)';
             ctx.lineWidth = 2;
             for (let gx = -20; gx <= 40; gx += 10) {
               const { sx } = isSph ? worldToScreen(0, gx, w, h, cam) : worldToScreen(gx, 0, w, h, cam);
@@ -1582,7 +1606,7 @@ export const VABEditor: React.FC = () => {
           // 中轴对称参考虚线 (x = 0) 与车间地面线 (y = 0)
           const originScr = worldToScreen(0, 0, w, h, cam);
           ctx.save();
-          ctx.strokeStyle = 'rgba(61, 165, 255, 0.32)';
+          ctx.strokeStyle = 'rgba(185, 185, 185, 0.32)';
           ctx.setLineDash([6, 6]);
           ctx.beginPath();
           if (isSph) {
@@ -1597,9 +1621,9 @@ export const VABEditor: React.FC = () => {
 
           if (!isSph) {
             // 地面基准平台 (y <= 0)
-            ctx.fillStyle = 'rgba(8, 13, 23, 0.55)';
+            ctx.fillStyle = 'rgba(4, 4, 4, 0.55)';
             ctx.fillRect(0, originScr.sy, w, Math.max(0, h - originScr.sy));
-            ctx.strokeStyle = '#3DA5FF';
+            ctx.strokeStyle = '#b9b9b9';
             ctx.lineWidth = 2;
             ctx.beginPath();
             ctx.moveTo(0, originScr.sy);
@@ -1607,7 +1631,7 @@ export const VABEditor: React.FC = () => {
             ctx.stroke();
 
             // 高度标尺文字（每 5m）
-            ctx.fillStyle = 'rgba(154, 170, 196, 0.65)';
+            ctx.fillStyle = 'rgba(201, 201, 201, 0.65)';
             ctx.font = '11px "JetBrains Mono", monospace';
             for (let ym = 0; ym <= 160; ym += 5) {
               const { sy } = worldToScreen(0, ym, w, h, cam);
@@ -1657,11 +1681,11 @@ export const VABEditor: React.FC = () => {
             // CoM
             ctx.save();
             ctx.translate(comS.sx, comS.sy);
-            ctx.fillStyle = '#F5C443';
+            ctx.fillStyle = '#dbdbdb';
             ctx.beginPath();
             ctx.arc(0, 0, 9, 0, Math.PI * 2);
             ctx.fill();
-            ctx.fillStyle = '#141A24';
+            ctx.fillStyle = '#080808';
             ctx.beginPath();
             ctx.moveTo(0, 0);
             ctx.arc(0, 0, 9, 0, Math.PI / 2);
@@ -1672,7 +1696,7 @@ export const VABEditor: React.FC = () => {
             ctx.arc(0, 0, 9, Math.PI, Math.PI * 1.5);
             ctx.closePath();
             ctx.fill();
-            ctx.strokeStyle = '#FFFFFF';
+            ctx.strokeStyle = '#ffffff';
             ctx.lineWidth = 1.5;
             ctx.beginPath();
             ctx.arc(0, 0, 9, 0, Math.PI * 2);
@@ -1684,8 +1708,8 @@ export const VABEditor: React.FC = () => {
               const cotS = worldToScreen(stats.cotX, stats.cotY, w, h, cam);
               ctx.save();
               ctx.translate(cotS.sx, cotS.sy);
-              ctx.fillStyle = '#E066FF';
-              ctx.strokeStyle = '#FFFFFF';
+              ctx.fillStyle = '#c1c1c1';
+              ctx.strokeStyle = '#ffffff';
               ctx.lineWidth = 1.4;
               ctx.beginPath();
               ctx.arc(0, 0, 8, 0, Math.PI * 2);
@@ -1705,8 +1729,8 @@ export const VABEditor: React.FC = () => {
               const colS = worldToScreen(stats.colX, stats.colY, w, h, cam);
               ctx.save();
               ctx.translate(colS.sx, colS.sy);
-              ctx.fillStyle = '#38C8FF';
-              ctx.strokeStyle = '#FFFFFF';
+              ctx.fillStyle = '#c6c6c6';
+              ctx.strokeStyle = '#ffffff';
               ctx.lineWidth = 1.4;
               ctx.beginPath();
               ctx.arc(0, 0, 8, 0, Math.PI * 2);
@@ -1723,7 +1747,7 @@ export const VABEditor: React.FC = () => {
             for (const hd of handles) {
               ctx.save();
               ctx.translate(hd.sx, hd.sy);
-              ctx.fillStyle = 'rgba(13, 22, 38, 0.92)';
+              ctx.fillStyle = 'rgba(6, 6, 6, 0.92)';
               ctx.strokeStyle = hd.color;
               ctx.lineWidth = 2;
               ctx.beginPath();
@@ -1745,7 +1769,7 @@ export const VABEditor: React.FC = () => {
             if (drag.pointerType === 'touch') {
               const partScr = worldToScreen(drag.worldX, drag.worldY, w, h, cam);
               ctx.save();
-              ctx.strokeStyle = 'rgba(61, 165, 255, 0.55)';
+              ctx.strokeStyle = 'rgba(185, 185, 185, 0.55)';
               ctx.setLineDash([4, 4]);
               ctx.beginPath();
               ctx.moveTo(drag.screenX, drag.screenY);
@@ -1771,7 +1795,7 @@ export const VABEditor: React.FC = () => {
             ctx.beginPath();
             ctx.arc(magCX, magCY, magR, 0, Math.PI * 2);
             ctx.clip();
-            ctx.fillStyle = '#0A1322';
+            ctx.fillStyle = '#050505';
             ctx.fillRect(magCX - magR, magCY - magR, magR * 2, magR * 2);
 
             ctx.save();
@@ -1788,7 +1812,7 @@ export const VABEditor: React.FC = () => {
             ctx.restore();
 
             // 放大镜十字准星与圆框
-            ctx.strokeStyle = 'rgba(61, 165, 255, 0.35)';
+            ctx.strokeStyle = 'rgba(185, 185, 185, 0.35)';
             ctx.lineWidth = 1;
             ctx.beginPath();
             ctx.moveTo(magCX - magR, magCY);
@@ -1804,9 +1828,9 @@ export const VABEditor: React.FC = () => {
             ctx.beginPath();
             ctx.arc(magCX, magCY, magR, 0, Math.PI * 2);
             ctx.stroke();
-            ctx.fillStyle = 'rgba(13, 22, 38, 0.85)';
+            ctx.fillStyle = 'rgba(6, 6, 6, 0.85)';
             ctx.fillRect(magCX - 28, magCY + magR - 18, 56, 16);
-            ctx.fillStyle = '#E8EEF7';
+            ctx.fillStyle = '#f4f4f4';
             ctx.font = '700 10px "JetBrains Mono", monospace';
             ctx.textAlign = 'center';
             ctx.fillText('2.5× SNAP', magCX, magCY + magR - 6);
@@ -2077,7 +2101,7 @@ export const VABEditor: React.FC = () => {
         width: '100%',
         height: '100%',
         overflow: 'hidden',
-        backgroundColor: '#0B1320',
+        backgroundColor: '#050505',
         userSelect: 'none',
       }}
     >
@@ -2299,7 +2323,7 @@ export const VABEditor: React.FC = () => {
             padding: '6px 0',
             gap: 2,
             overflowY: 'auto',
-            backgroundColor: 'rgba(8, 13, 24, 0.72)',
+            backgroundColor: 'rgba(4, 4, 4, 0.72)',
             borderRight: drawerCollapsed ? 'none' : `1px solid ${UI_COLORS.border}`,
             flexShrink: 0,
           }}
@@ -2326,7 +2350,7 @@ export const VABEditor: React.FC = () => {
                   minHeight: 44,
                   borderRadius: 9,
                   border: active ? `1px solid ${UI_COLORS.accentBlue}` : '1px solid transparent',
-                  backgroundColor: active ? 'rgba(61, 165, 255, 0.22)' : 'transparent',
+                  backgroundColor: active ? 'rgba(185, 185, 185, 0.22)' : 'transparent',
                   color: active ? UI_COLORS.accentBlue : UI_COLORS.textSecondary,
                   display: 'flex',
                   alignItems: 'center',
@@ -2422,8 +2446,8 @@ export const VABEditor: React.FC = () => {
                         minHeight: 44,
                         borderRadius: 8,
                         border: `1px solid ${act ? UI_COLORS.accentBlue : UI_COLORS.border}`,
-                        backgroundColor: act ? 'rgba(61,165,255,0.22)' : 'transparent',
-                        color: act ? '#FFFFFF' : UI_COLORS.textSecondary,
+                        backgroundColor: act ? 'rgba(185, 185, 185, 0.22)' : 'transparent',
+                        color: act ? '#ffffff' : UI_COLORS.textSecondary,
                         fontSize: 11,
                         fontWeight: 600,
                         cursor: 'pointer',
@@ -2559,7 +2583,7 @@ export const VABEditor: React.FC = () => {
                       height: 122,
                       padding: '6px 6px 8px',
                       borderRadius: 11,
-                      backgroundColor: 'rgba(11, 18, 32, 0.82)',
+                      backgroundColor: 'rgba(5, 5, 5, 0.82)',
                       border: `1px solid ${UI_COLORS.border}`,
                       display: 'flex',
                       flexDirection: 'column',
@@ -2608,7 +2632,7 @@ export const VABEditor: React.FC = () => {
                             width: 30,
                             height: 30,
                             borderRadius: 7,
-                            backgroundColor: 'rgba(61, 165, 255, 0.16)',
+                            backgroundColor: 'rgba(185, 185, 185, 0.16)',
                             display: 'inline-flex',
                             alignItems: 'center',
                             justifyContent: 'center',
@@ -2658,19 +2682,19 @@ export const VABEditor: React.FC = () => {
                 style={{
                   position: 'absolute',
                   inset: 0,
-                  backgroundColor: 'rgba(220, 48, 60, 0.82)',
+                  backgroundColor: 'rgba(152, 152, 152, 0.82)',
                   backdropFilter: 'blur(4px)',
                   display: 'flex',
                   flexDirection: 'column',
                   alignItems: 'center',
                   justifyContent: 'center',
                   gap: 10,
-                  color: '#FFFFFF',
+                  color: '#ffffff',
                   fontWeight: 700,
                   pointerEvents: 'none',
                 }}
               >
-                <ActionIcon name="trash" size={42} color="#FFFFFF" />
+                <ActionIcon name="trash" size={42} color="#ffffff" />
                 <span>{lang === 'zh' ? '松手移除零件' : 'Release to Delete'}</span>
               </div>
             )}
@@ -2893,7 +2917,7 @@ export const VABEditor: React.FC = () => {
                         padding: '0 10px',
                         borderRadius: 8,
                         border: `1px solid ${active ? UI_COLORS.accentBlue : UI_COLORS.border}`,
-                        backgroundColor: active ? 'rgba(61,165,255,0.24)' : 'rgba(9,15,26,0.7)',
+                        backgroundColor: active ? 'rgba(185, 185, 185, 0.24)' : 'rgba(4, 4, 4, 0.7)',
                         color: locked ? UI_COLORS.textDisabled : UI_COLORS.textPrimary,
                         fontSize: 12,
                         fontWeight: 700,
@@ -2923,7 +2947,7 @@ export const VABEditor: React.FC = () => {
                   gap: 8,
                   padding: 8,
                   borderRadius: 10,
-                  backgroundColor: 'rgba(9, 15, 26, 0.55)',
+                  backgroundColor: 'rgba(4, 4, 4, 0.55)',
                   border: `1px solid ${UI_COLORS.border}`,
                 }}
               >
@@ -2954,7 +2978,7 @@ export const VABEditor: React.FC = () => {
                             padding: '0 8px',
                             borderRadius: 7,
                             border: `1px solid ${active ? UI_COLORS.milestoneGold : UI_COLORS.border}`,
-                            backgroundColor: active ? 'rgba(232,198,106,0.22)' : 'transparent',
+                            backgroundColor: active ? 'rgba(220, 220, 220, 0.22)' : 'transparent',
                             color: locked ? UI_COLORS.textDisabled : UI_COLORS.textPrimary,
                             fontSize: 11.5,
                             fontWeight: 700,
@@ -2995,7 +3019,7 @@ export const VABEditor: React.FC = () => {
                             padding: '0 8px',
                             borderRadius: 7,
                             border: `1px solid ${active ? UI_COLORS.milestoneGold : UI_COLORS.border}`,
-                            backgroundColor: active ? 'rgba(232,198,106,0.22)' : 'transparent',
+                            backgroundColor: active ? 'rgba(220, 220, 220, 0.22)' : 'transparent',
                             color: locked ? UI_COLORS.textDisabled : UI_COLORS.textPrimary,
                             fontSize: 11.5,
                             fontWeight: 700,
@@ -3066,7 +3090,7 @@ export const VABEditor: React.FC = () => {
                         padding: '0 10px',
                         borderRadius: 7,
                         border: `1px solid ${act ? UI_COLORS.accentBlue : UI_COLORS.border}`,
-                        backgroundColor: act ? 'rgba(61,165,255,0.22)' : 'transparent',
+                        backgroundColor: act ? 'rgba(185, 185, 185, 0.22)' : 'transparent',
                         color: UI_COLORS.textPrimary,
                         fontSize: 11.5,
                         cursor: 'pointer',
@@ -3092,14 +3116,14 @@ export const VABEditor: React.FC = () => {
                   const cur = selectedPart.variant.skin ?? selectedDef.defaultVariant.skin ?? 'thermalWhite';
                   const act = cur === sk;
                   const swatch: Record<TankSkinId, string> = {
-                    thermalWhite: '#EEF2F7',
-                    aluminum: '#C0C7D1',
-                    orangeFoam: '#D67229',
-                    rollPattern: '#242A33',
-                    stainless: '#D8E0EA',
-                    carbonBlack: '#1E232B',
-                    goldFoil: '#D9A738',
-                    silverFoil: '#CFD8E3',
+                    thermalWhite: '#f7f7f7',
+                    aluminum: '#dcdcdc',
+                    orangeFoam: '#b3b3b3',
+                    rollPattern: '#0c0c0c',
+                    stainless: '#ececec',
+                    carbonBlack: '#0a0a0a',
+                    goldFoil: '#cacaca',
+                    silverFoil: '#e7e7e7',
                   };
                   return (
                     <button
@@ -3117,7 +3141,7 @@ export const VABEditor: React.FC = () => {
                         padding: '0 10px',
                         borderRadius: 7,
                         border: `1px solid ${act ? UI_COLORS.accentBlue : UI_COLORS.border}`,
-                        backgroundColor: act ? 'rgba(61,165,255,0.22)' : 'rgba(9,15,26,0.65)',
+                        backgroundColor: act ? 'rgba(185, 185, 185, 0.22)' : 'rgba(4, 4, 4, 0.65)',
                         color: UI_COLORS.textPrimary,
                         fontSize: 11.5,
                         display: 'inline-flex',
@@ -3132,7 +3156,7 @@ export const VABEditor: React.FC = () => {
                           height: 11,
                           borderRadius: '50%',
                           backgroundColor: swatch[sk],
-                          border: '1px solid rgba(255,255,255,0.5)',
+                          border: '1px solid rgba(255, 255, 255, 0.5)',
                         }}
                       />
                       <span>{spec ? (lang === 'zh' ? spec.nameZh : spec.nameEn) : sk}</span>
@@ -3276,7 +3300,7 @@ export const VABEditor: React.FC = () => {
               minHeight: 54,
               borderRadius: 8,
               border: `1px solid ${UI_COLORS.border}`,
-              backgroundColor: 'rgba(13, 22, 38, 0.85)',
+              backgroundColor: 'rgba(6, 6, 6, 0.85)',
               color: UI_COLORS.warning,
               fontSize: 11.5,
               fontWeight: 700,
@@ -3308,7 +3332,7 @@ export const VABEditor: React.FC = () => {
                   style={{
                     padding: '8px 9px',
                     borderRadius: 10,
-                    backgroundColor: 'rgba(10, 17, 30, 0.85)',
+                    backgroundColor: 'rgba(5, 5, 5, 0.85)',
                     border: `1px solid ${UI_COLORS.border}`,
                     display: 'flex',
                     flexDirection: 'column',
@@ -3380,7 +3404,7 @@ export const VABEditor: React.FC = () => {
                             border: `1px solid ${
                               selectedId === instId ? UI_COLORS.accentBlue : UI_COLORS.border
                             }`,
-                            backgroundColor: 'rgba(22, 36, 58, 0.85)',
+                            backgroundColor: 'rgba(10, 10, 10, 0.85)',
                             color: UI_COLORS.textPrimary,
                             fontSize: 11,
                             fontWeight: 600,
@@ -3588,7 +3612,7 @@ export const VABEditor: React.FC = () => {
             borderRadius: 12,
           }}
         >
-          <ActionIcon name="launch" size={20} color="#06150D" />
+          <ActionIcon name="launch" size={20} color="#050505" />
           <span>{lang === 'zh' ? '送上发射台' : 'LAUNCH'}</span>
         </button>
       </footer>
@@ -3613,7 +3637,7 @@ export const VABEditor: React.FC = () => {
                     style={{
                       padding: 12,
                       borderRadius: 11,
-                      backgroundColor: 'rgba(13, 22, 38, 0.85)',
+                      backgroundColor: 'rgba(6, 6, 6, 0.85)',
                       border: `1px solid ${UI_COLORS.border}`,
                       display: 'flex',
                       flexDirection: 'column',
@@ -3664,7 +3688,7 @@ export const VABEditor: React.FC = () => {
                     style={{
                       padding: 12,
                       borderRadius: 11,
-                      backgroundColor: 'rgba(13, 22, 38, 0.82)',
+                      backgroundColor: 'rgba(6, 6, 6, 0.82)',
                       border: `1px solid ${UI_COLORS.border}`,
                       display: 'flex',
                       flexDirection: 'column',
@@ -3712,7 +3736,7 @@ export const VABEditor: React.FC = () => {
             style={{
               padding: 12,
               borderRadius: 11,
-              backgroundColor: 'rgba(9, 15, 26, 0.65)',
+              backgroundColor: 'rgba(4, 4, 4, 0.65)',
               border: `1px solid ${UI_COLORS.border}`,
               display: 'flex',
               flexDirection: 'column',

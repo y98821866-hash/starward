@@ -1575,13 +1575,13 @@ export const EARTH_LANDMARKS: Landmark[] = [
       { t: 1.0, elevationM: 2400 },
     ],
     customStrata: [
-      { minM: 1900, maxM: 2100, color: '#D9C9A3' }, // 凯巴布石灰岩
-      { minM: 1700, maxM: 1900, color: '#CDB38A' }, // 托罗威普层
-      { minM: 1500, maxM: 1700, color: '#EDE3CC' }, // 科科尼诺砂岩（白色崖壁）
-      { minM: 1300, maxM: 1500, color: '#B5562E' }, // 赫米特、苏佩层
-      { minM: 1100, maxM: 1300, color: '#A3502F' }, // 红墙石灰岩
-      { minM: 900, maxM: 1100, color: '#8E8A6A' },  // 通托平台
-      { minM: 750, maxM: 900, color: '#3E3A3A' },   // 毗湿奴片岩
+      { minM: 1900, maxM: 2100, color: '#dfdfdf' }, // 凯巴布石灰岩
+      { minM: 1700, maxM: 1900, color: '#d2d2d2' }, // 托罗威普层
+      { minM: 1500, maxM: 1700, color: '#efefef' }, // 科科尼诺砂岩（白色崖壁）
+      { minM: 1300, maxM: 1500, color: '#a0a0a0' }, // 赫米特、苏佩层
+      { minM: 1100, maxM: 1300, color: '#999999' }, // 红墙石灰岩
+      { minM: 900, maxM: 1100, color: '#b3b3b3' },  // 通托平台
+      { minM: 750, maxM: 900, color: '#121212' },   // 毗湿奴片岩
     ],
     allowSteepCliff: true,
   },
@@ -2200,7 +2200,7 @@ export const EARTH_BODY: CelestialBody = {
   priority: 'A',
   kind: 'terrestrial',
   parentId: 'sun',
-  themeColor: '#5FB4FF',
+  themeColor: '#c6c6c6',
   radiusM: EARTH_RADIUS_M,
   heightScaleK: 1,
   surfaceGravityMS2: EARTH_G,

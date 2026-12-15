@@ -7,8 +7,8 @@ import { UI_COLORS } from '../types';
  * - T1 天体引力范围卡（64px 思源宋体 + 天体简图 + 小型大写字距 0.5em + 横带渐变）
  * - T2 轨道状态胶囊卡（440x64px 顶栏下方，动态画出椭圆轨道线 + 绕轨亮点 + 等宽近远拱点周期）
  * - T3 地貌与着陆/溅落卡（46px 思源宋体 + 0.28em->0.14em 收字距与 6px->0 模糊淡入 + 分隔线中心展开）
- * - T4 知名地标与彩蛋秘闻卡（52px 主标题 + 里程碑金 #E8C66A 6px 菱形端头分隔线 + 28字内简介 + 首次发现 -12° 金色回弹“新发现”印章）
- * - 可读性保护：柔边椭圆暗底 rgba(5,8,16,.35) + 双层深邃文字阴影，在雪原、云海、亮蓝天上均清晰夺目！
+ * - T4 知名地标与彩蛋秘闻卡（52px 主标题 + 里程碑金 #dcdcdc 6px 菱形端头分隔线 + 28字内简介 + 首次发现 -12° 金色回弹“新发现”印章）
+ * - 可读性保护：柔边椭圆暗底 rgba(2, 2, 2, .35) + 双层深邃文字阴影，在雪原、云海、亮蓝天上均清晰夺目！
  */
 export const TitleCardOverlay: React.FC<{
   centerState: ActiveTitleCardState | null;
@@ -72,7 +72,7 @@ const OrbitCapsuleCard: React.FC<{
           minHeight: 64,
           padding: '8px 22px 8px 16px',
           borderRadius: 32,
-          backgroundColor: 'rgba(14, 22, 38, 0.84)',
+          backgroundColor: 'rgba(6, 6, 6, 0.84)',
           backdropFilter: 'blur(8px)',
           WebkitBackdropFilter: 'blur(8px)',
           border: `1px solid ${event.categoryColor}77`,
@@ -96,7 +96,7 @@ const OrbitCapsuleCard: React.FC<{
               strokeDashoffset={60 * (1 - drawDashProgress)}
             />
             <circle cx="16" cy="16" r="2.6" fill={event.categoryColor} fillOpacity="0.45" />
-            {elapsedSec > 0.35 && <circle cx={dotX} cy={dotY} r="2.1" fill="#FFFFFF" />}
+            {elapsedSec > 0.35 && <circle cx={dotX} cy={dotY} r="2.1" fill="#ffffff" />}
           </g>
         </svg>
 
@@ -106,7 +106,7 @@ const OrbitCapsuleCard: React.FC<{
               fontFamily: 'var(--font-sans)',
               fontWeight: 700,
               fontSize: Math.round(20 * fontScale),
-              color: '#EAF6FF',
+              color: '#f8f8f8',
               lineHeight: 1.2,
             }}
           >
@@ -184,14 +184,14 @@ const CenterCinematicCard: React.FC<{
         textAlign: 'center',
       }}
     >
-      {/* 可读性保护：柔边椭圆暗底 rgba(5,8,16,.38)（01 文档 6.2 节，保证在雪地/云海/亮天空上清晰） */}
+      {/* 可读性保护：柔边椭圆暗底 rgba(2, 2, 2, .38)（01 文档 6.2 节，保证在雪地/云海/亮天空上清晰） */}
       <div
         style={{
           position: 'absolute',
           inset: isT1 ? '-28px 0' : '-36px -90px',
           background: isT1
-            ? `linear-gradient(90deg, rgba(5,8,16,0) 0%, rgba(5,8,16,0.52) 30%, rgba(5,8,16,0.52) 70%, rgba(5,8,16,0) 100%)`
-            : 'radial-gradient(ellipse at center, rgba(5, 8, 16, 0.44) 0%, rgba(5, 8, 16, 0.18) 55%, rgba(5, 8, 16, 0) 78%)',
+            ? `linear-gradient(90deg, rgba(2, 2, 2, 0) 0%, rgba(2, 2, 2, 0.52) 30%, rgba(2, 2, 2, 0.52) 70%, rgba(2, 2, 2, 0) 100%)`
+            : 'radial-gradient(ellipse at center, rgba(2, 2, 2, 0.44) 0%, rgba(2, 2, 2, 0.18) 55%, rgba(2, 2, 2, 0) 78%)',
           zIndex: -1,
         }}
       />
@@ -236,7 +236,7 @@ const CenterCinematicCard: React.FC<{
           fontSize: Math.round(12 * fontScale),
           letterSpacing: '0.38em',
           color: event.categoryColor,
-          textShadow: '0 1px 8px rgba(0,0,0,0.85)',
+          textShadow: '0 1px 8px rgba(0, 0, 0, 0.85)',
           marginBottom: 4,
         }}
       >
@@ -263,7 +263,7 @@ const CenterCinematicCard: React.FC<{
             fontSize: `min(${Math.round(baseTitlePx * fontScale)}px, 5.2vw)`,
             letterSpacing: `${titleLetterSpacingEm.toFixed(3)}em`,
             paddingLeft: `${titleLetterSpacingEm.toFixed(3)}em`,
-            color: '#F5F1E6',
+            color: '#f7f7f7',
             lineHeight: 1.18,
             textShadow: '0 2px 16px rgba(0, 0, 0, 0.65), 0 0 3px rgba(0, 0, 0, 0.88)',
             textAlign: 'center',
@@ -287,8 +287,8 @@ const CenterCinematicCard: React.FC<{
               height: 56,
               borderRadius: '50%',
               border: `2px solid ${UI_COLORS.milestoneGold}`,
-              backgroundColor: 'rgba(18, 16, 10, 0.55)',
-              boxShadow: '0 2px 12px rgba(0,0,0,0.6)',
+              backgroundColor: 'rgba(5, 5, 5, 0.55)',
+              boxShadow: '0 2px 12px rgba(0, 0, 0, 0.6)',
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
@@ -338,7 +338,7 @@ const CenterCinematicCard: React.FC<{
             flex: 1,
             height: 1,
             background: isT4
-              ? `linear-gradient(90deg, rgba(232,198,106,0.15) 0%, ${UI_COLORS.milestoneGold} 50%, rgba(232,198,106,0.15) 100%)`
+              ? `linear-gradient(90deg, rgba(220, 220, 220, 0.15) 0%, ${UI_COLORS.milestoneGold} 50%, rgba(220, 220, 220, 0.15) 100%)`
               : `linear-gradient(90deg, transparent 0%, ${event.categoryColor} 50%, transparent 100%)`,
           }}
         />
@@ -364,8 +364,8 @@ const CenterCinematicCard: React.FC<{
           fontStyle: isT1 ? 'normal' : 'italic',
           fontSize: Math.round((isT1 ? 20 : 18) * fontScale),
           letterSpacing: isT1 ? '0.35em' : '0.06em',
-          color: '#D9D2C0',
-          textShadow: '0 2px 10px rgba(0,0,0,0.8)',
+          color: '#e4e4e4',
+          textShadow: '0 2px 10px rgba(0, 0, 0, 0.8)',
         }}
       >
         {event.titleEn}
@@ -379,8 +379,8 @@ const CenterCinematicCard: React.FC<{
             marginTop: 4,
             fontFamily: 'var(--font-sans)',
             fontSize: Math.round(14 * fontScale),
-            color: '#E6DEC8',
-            textShadow: '0 1px 8px rgba(0,0,0,0.85)',
+            color: '#ebebeb',
+            textShadow: '0 1px 8px rgba(0, 0, 0, 0.85)',
           }}
         >
           {lang === 'zh' ? event.taglineZh : event.taglineEn}
@@ -394,8 +394,8 @@ const CenterCinematicCard: React.FC<{
           opacity: subIn * 0.76,
           marginTop: 4,
           fontSize: Math.round(12 * fontScale),
-          color: '#BDB5A4',
-          textShadow: '0 1px 8px rgba(0,0,0,0.85)',
+          color: '#d2d2d2',
+          textShadow: '0 1px 8px rgba(0, 0, 0, 0.85)',
         }}
       >
         {lang === 'zh' ? event.infoLineZh : event.infoLineEn}

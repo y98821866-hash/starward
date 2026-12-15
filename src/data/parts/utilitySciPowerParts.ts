@@ -591,19 +591,19 @@ export const UTILITY_SCI_POWER_PARTS: PartDefinition[] = [
     resolve: () =>
       buildRadialOrStackUtilityGeometry({
         tier: 'R',
-        width: 0.45,
-        height: 0.95,
+        width: 0.22,
+        height: 0.76,
         dryMassKg: 35,
         cost: 220,
         drawModules: [
           {
             kind: 'landingLeg',
-            anchorX: -0.225,
-            anchorY: 0.35,
-            stowedWidth: 0.45,
-            stowedHeight: 0.95,
-            reachX: 0.45,
-            reachY: 0.95,
+            anchorX: -0.07,
+            anchorY: 0.08,
+            stowedWidth: 0.2,
+            stowedHeight: 0.68,
+            reachX: 0.68,
+            reachY: 0.16,
             footWidth: 0.34,
             style: 'gearFixed',
           },
@@ -643,23 +643,24 @@ export const UTILITY_SCI_POWER_PARTS: PartDefinition[] = [
     },
     resolve: (v) => {
       const h = Number(Math.max(0.8, Math.min(2.0, v.length ?? 1.4)).toFixed(2));
-      const w = Number((0.28 + h * 0.16).toFixed(2));
+      const w = 0.24;
+      const boxH = Number((0.46 + h * 0.28).toFixed(2));
       return buildRadialOrStackUtilityGeometry({
         tier: 'R',
         width: w,
-        height: h,
+        height: boxH,
         dryMassKg: Math.round(h * 75),
         cost: Math.round(280 + h * 260),
         drawModules: [
           {
             kind: 'landingLeg',
-            anchorX: -w / 2,
-            anchorY: h * 0.2,
-            stowedWidth: w,
-            stowedHeight: h,
-            reachX: h * 0.72,
-            reachY: h * 0.95,
-            footWidth: h * 0.36,
+            anchorX: -0.08,
+            anchorY: boxH * 0.08,
+            stowedWidth: 0.22,
+            stowedHeight: boxH,
+            reachX: Number((0.42 + h * 0.36).toFixed(3)),
+            reachY: Number((h * 0.14).toFixed(3)),
+            footWidth: Number((0.22 + h * 0.14).toFixed(3)),
             style: 'gearRetract',
           },
         ],

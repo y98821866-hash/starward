@@ -447,6 +447,55 @@ function buildWingGeometry(opts: {
   };
 }
 
+/**
+ * 构建 2D 正侧面水平机翼/鸭翼/升降副翼（贴附在机身侧面的超临界翼根整流包皮 + 微下反透视翼面与翼尖小翼，
+ * 绝不向机背与机腹上下伸出巨型俯视板，碰撞包络紧凑不干涉起落架！）
+ */
+function buildSideProfileWingGeometry(opts: {
+  chord: number;
+  thickness: number;
+  style: 'plank' | 'delta' | 'swept' | 'canard' | 'elevon';
+  material?: MaterialId;
+  dryMassKg: number;
+  cost: number;
+}): ResolvedPartGeometry {
+  const w = Number(opts.thickness.toFixed(3));
+  const h = Number(opts.chord.toFixed(3));
+  const outline = rectPoly(0, 0, w, h);
+  return {
+    width: w,
+    height: h,
+    dryMassKg: opts.dryMassKg,
+    cost: opts.cost,
+    comX: 0,
+    comY: 0,
+    outlinePolygon: outline,
+    collisionPolygons: [outline],
+    nodes: [
+      {
+        id: 'surface',
+        type: 'surface',
+        x: 0,
+        y: 0,
+        nx: 0,
+        ny: 0,
+        tier: 'R',
+        diameter: 0,
+      },
+    ],
+    drawModules: [
+      {
+        kind: 'sideWing',
+        chord: h,
+        thickness: w,
+        style: opts.style,
+        material: opts.material ?? 'thermalWhite',
+      },
+    ],
+    resources: {},
+  };
+}
+
 export const STRUCT_AERO_DEC_PARTS: PartDefinition[] = [
   // ==========================================================================
   // H. 分离与对接 (DEC-01 ~ DEC-12，共 12 件)
@@ -2349,25 +2398,23 @@ export const STRUCT_AERO_DEC_PARTS: PartDefinition[] = [
     availableTiers: ['R'],
     defaultVariant: { tier: 'R', length: 2.0 },
     adjustableLength: { min: 1.0, max: 4.0, step: 1.0 },
+    isSurfaceOverlay: true,
     maxTempK: 2300,
     crashToleranceMS: 15,
     dragCoeff: 0.03,
     techNodeId: 'aviation',
     capabilities: {
-      wingAreaM2: 2.8,
+      wingAreaM2: 5.6,
     },
     resolve: (v) => {
       const chord = Number(Math.max(1.0, Math.min(4.0, v.length ?? 2.0)).toFixed(2));
-      const span = Number((0.75 + chord * 0.35).toFixed(2));
-      return buildWingGeometry({
-        span,
-        rootChord: chord,
-        tipChord: Number((chord * 0.88).toFixed(2)),
-        tipOffsetY: -0.08 * chord,
+      return buildSideProfileWingGeometry({
+        chord,
+        thickness: Number((0.42 + chord * 0.04).toFixed(2)),
+        style: 'plank',
         material: 'thermalWhite',
-        leadingEdgeHeatTile: true,
-        dryMassKg: Math.round(chord * 48),
-        cost: Math.round(chord * 150),
+        dryMassKg: Math.round(chord * 72),
+        cost: Math.round(chord * 220),
       });
     },
   },
@@ -2378,36 +2425,33 @@ export const STRUCT_AERO_DEC_PARTS: PartDefinition[] = [
     nameZh: 'DW-X 大后掠主三角机翼',
     nameEn: 'DW-X High-Sweep Main Delta Wing',
     manufacturerId: 'galaxy_tour',
-    summaryZh: '航天飞机与单级入轨空天飞机标志性的大面积后掠三角主翼（支持小型 2 m / 大型 4 m 弦长），前缘铺设防热瓦。',
-    summaryEn: 'Iconic spaceplane main delta wing (2 m / 4 m root chord) armored with reinforced carbon-carbon leading-edge tiles.',
+    summaryZh: '航天飞机与单级入轨空天飞机标志性的侧贴大后掠三角主翼（支持小型 2.2 m / 大型 4.0 m 弦长），前缘铺设防热瓦。',
+    summaryEn: 'Iconic side-mounted spaceplane main delta wing (2.2 m / 4.0 m root chord) armored with carbon-carbon leading-edge tiles.',
     descriptionZh:
-      '专为跨大气层高超音速飞行器研发的 55° 大后掠三角翼，前缘嵌有高耐温碳-碳复合防热瓦（#1E2126）。再入大气层拉起大迎角（30°~40°）时可产生强劲涡升力与高空空气动力减速效应，后缘预留平直安装边供挂载 AER-09 升降副翼。',
+      '专为跨大气层高超音速飞行器研发的 55° 大后掠三角主翼，贴合安装在机身中下部侧面，呈现纯正的流线翼根整流包皮、黑色防热瓦斜掠前缘与微上翘翼尖小翼。再入大气层拉起大迎角时可产生强劲涡升力与高空空气动力减速效应。',
     descriptionEn:
-      'A 55-degree swept spaceplane delta wing protected along its leading edge by dark carbon-carbon thermal tiles. Generates powerful vortex lift during high-alpha reentry aerobraking and features a straight trailing edge for mounting AER-09 elevons.',
+      'A 55-degree swept spaceplane main delta wing mounting flush along the lower fuselage flank in authentic side profile, featuring dark carbon-carbon leading-edge tiles, wing-root fairing, and integrated elevon trim.',
     availableTiers: ['R'],
     defaultVariant: { tier: 'R', length: 4.0 },
     adjustableLength: { min: 2.0, max: 4.0, step: 2.0 },
+    isSurfaceOverlay: true,
     maxTempK: 2750,
     crashToleranceMS: 16,
     dragCoeff: 0.03,
     techNodeId: 'aviation',
     capabilities: {
-      wingAreaM2: 4.8,
-      controlSurfaceDeflectionDeg: 16,
+      wingAreaM2: 9.6,
+      controlSurfaceDeflectionDeg: 18,
     },
     resolve: (v) => {
       const chord = (v.length ?? 4.0) < 3.0 ? 2.2 : 4.0;
-      const span = chord < 3.0 ? 1.25 : 2.15;
-      return buildWingGeometry({
-        span,
-        rootChord: chord,
-        tipChord: Number((chord * 0.2).toFixed(2)),
-        tipOffsetY: Number((-chord * 0.36).toFixed(2)),
+      return buildSideProfileWingGeometry({
+        chord,
+        thickness: chord < 3.0 ? 0.48 : 0.62,
+        style: 'delta',
         material: 'thermalWhite',
-        leadingEdgeHeatTile: true,
-        accentStripe: 'brandBlue',
-        dryMassKg: chord < 3.0 ? 95 : 230,
-        cost: chord < 3.0 ? 320 : 680,
+        dryMassKg: chord < 3.0 ? 160 : 380,
+        cost: chord < 3.0 ? 520 : 1150,
       });
     },
   },
@@ -2418,31 +2462,31 @@ export const STRUCT_AERO_DEC_PARTS: PartDefinition[] = [
     nameZh: 'SW-42 超音速后掠机翼',
     nameEn: 'SW-42 Transonic Swept Wing',
     manufacturerId: 'galaxy_tour',
-    summaryZh: '42° 后掠角高速喷气机主翼，兼顾超音速突防低激波阻力与起降阶段升力效率。',
-    summaryEn: '42-degree swept jet wing balancing low transonic drag with docile takeoff and landing speeds.',
+    summaryZh: '42° 后掠角高速喷气机侧贴主翼，带融合式上翘翼尖小翼，兼顾超音速低激波阻力与起降升力效率。',
+    summaryEn: '42-degree swept jet main wing with blended winglets, balancing low transonic drag with docile takeoff and landing speeds.',
     descriptionZh:
-      '比大三角翼拥有更高展弦比的后掠翼构型，适合搭载“飓风”涡扇或“猎豹”加力涡喷的高空高速大气层考察机、无人机与运载母机，在长途环球测绘合同中具备极佳的燃油经济性。',
+      '比大三角翼拥有更高展弦比的后掠主翼构型，贴合在喷气机身中下部侧面并配有优雅上翘的星途蓝融合式翼尖小翼。非常适合搭载“飓风”涡扇或“猎豹”加力涡喷的高空高速大气层考察机与侦察机。',
     descriptionEn:
-      'Offers a higher aspect ratio than pure delta wings while maintaining a 42-degree leading-edge sweep to delay transonic drag divergence—ideal for long-range atmospheric survey jets and high-altitude motherships.',
+      'Higher-aspect-ratio 42-degree swept main wing with blended upturned winglets, ideal for long-range atmospheric survey jets and supersonic reconnaissance aircraft.',
     availableTiers: ['R'],
     defaultVariant: { tier: 'R' },
+    isSurfaceOverlay: true,
     maxTempK: 2500,
     crashToleranceMS: 15,
     dragCoeff: 0.03,
     techNodeId: 'supersonic_flight',
     capabilities: {
-      wingAreaM2: 3.6,
+      wingAreaM2: 7.2,
+      controlSurfaceDeflectionDeg: 16,
     },
     resolve: () =>
-      buildWingGeometry({
-        span: 2.05,
-        rootChord: 2.3,
-        tipChord: 0.85,
-        tipOffsetY: -0.95,
+      buildSideProfileWingGeometry({
+        chord: 2.6,
+        thickness: 0.56,
+        style: 'swept',
         material: 'thermalWhite',
-        leadingEdgeHeatTile: true,
-        dryMassKg: 155,
-        cost: 520,
+        dryMassKg: 260,
+        cost: 860,
       }),
   },
   {
@@ -2452,33 +2496,31 @@ export const STRUCT_AERO_DEC_PARTS: PartDefinition[] = [
     nameZh: 'CN-A 全动鸭式前翼',
     nameEn: 'CN-A All-Moving Canard Foreplane',
     manufacturerId: 'galaxy_tour',
-    summaryZh: '安装在机头座舱两侧的高敏捷全动鸭翼（整片 ±24° 偏转），大幅提升抬头拉起能力。',
-    summaryEn: 'High-agility all-moving foreplane canard (±24° full-surface pivot) for crisp nose-up pitch authority.',
+    summaryZh: '贴装在机头座舱侧面的高敏捷钛轴全动鸭翼（整片 ±24° 偏转），大幅提升跑道抬头拉起能力。',
+    summaryEn: 'High-agility side-mounted all-moving foreplane canard (±24° full-surface pivot) for crisp nose-up pitch authority.',
     descriptionZh:
-      '整片翼面绕钛合金中心扭力轴偏转达 ±24°，装在空天飞机机头前端时与重心力臂极长，而且在拉杆抬头时产生正升力而非传统尾水平舵的负升力，让满载重型空天飞机在跑道尽头轻松离地拉起。注意勿在机头装得过多以免气动压心前移越过重心导致静不稳定。',
+      '整片翼面绕钛合金中心扭力轴偏转达 ±24°，贴装在喷气机或空天飞机机头侧面时与重心力臂极长，而且在拉杆抬头时产生正升力而非传统尾水平舵的负升力，让满载重型飞机在跑道上轻松抬轮离地。',
     descriptionEn:
-      'Pivots its entire planform ±24° around a titanium torque spindle. Mounted near the cockpit nose, it generates positive lift while pitching up—helping heavy SSTO spaceplanes rotate cleanly off the runway.',
+      'Pivots its entire planform ±24° around a visible titanium torque spindle on the forward fuselage flank, generating positive nose-up lift for effortless runway rotation.',
     availableTiers: ['R'],
     defaultVariant: { tier: 'R' },
+    isSurfaceOverlay: true,
     maxTempK: 2600,
     crashToleranceMS: 15,
     dragCoeff: 0.035,
     techNodeId: 'supersonic_flight',
     capabilities: {
-      wingAreaM2: 0.62,
+      wingAreaM2: 1.24,
       controlSurfaceDeflectionDeg: 24,
     },
     resolve: () =>
-      buildWingGeometry({
-        span: 0.85,
-        rootChord: 0.96,
-        tipChord: 0.34,
-        tipOffsetY: -0.26,
+      buildSideProfileWingGeometry({
+        chord: 1.05,
+        thickness: 0.36,
+        style: 'canard',
         material: 'thermalWhite',
-        leadingEdgeHeatTile: true,
-        hasControlFlap: true,
-        dryMassKg: 28,
-        cost: 340,
+        dryMassKg: 48,
+        cost: 480,
       }),
   },
   {
@@ -2488,35 +2530,33 @@ export const STRUCT_AERO_DEC_PARTS: PartDefinition[] = [
     nameZh: 'ELV-S 铰链升降副翼舵面',
     nameEn: 'ELV-S Hinged Elevon Control Surface',
     manufacturerId: 'galaxy_tour',
-    summaryZh: '安装在主翼后缘的高扭矩气动控制舵面（支持小 0.8 m / 中 1.6 m / 大 2.4 m 弦宽，±22° 偏转）。',
-    summaryEn: 'Trailing-edge hinged control surface (0.8 / 1.6 / 2.4 m width, ±22° deflection) for wings and delta planes.',
+    summaryZh: '贴装在主翼后缘或机尾侧面的高扭矩气动控制舵面（支持小 0.8 m / 中 1.4 m / 大 2.0 m 规格，±22° 偏转）。',
+    summaryEn: 'Trailing-edge hinged control surface (0.8 / 1.4 / 2.0 m chord, ±22° deflection) for wings and spaceplane tails.',
     descriptionZh:
-      '内置冗余电动液压作动筒的后缘控制面，贴附在矩形翼板、三角翼或后掠翼尾缘，为飞机与有翼再入飞行器提供强劲灵敏的俯仰姿态配平与攻角保持能力。',
+      '内置冗余电动液压作动筒的后缘控制面侧剖面，贴附在主翼尾缘或机尾侧面，为飞机与有翼再入飞行器提供强劲灵敏的俯仰姿态配平与高攻角保持能力。',
     descriptionEn:
-      'Electro-hydraulic trailing-edge control flap designed to attach aft of main wing panels and delta wings, delivering authoritative ±22° pitch trim and high-alpha reentry attitude control.',
+      'Electro-hydraulic trailing-edge control flap mounting aft of main wings on the fuselage flank, delivering authoritative ±22° pitch trim and high-alpha reentry control.',
     availableTiers: ['R'],
-    defaultVariant: { tier: 'R', length: 1.6 },
-    adjustableLength: { min: 0.8, max: 2.4, step: 0.8 },
+    defaultVariant: { tier: 'R', length: 1.4 },
+    adjustableLength: { min: 0.8, max: 2.0, step: 0.6 },
+    isSurfaceOverlay: true,
     maxTempK: 2650,
     crashToleranceMS: 15,
     dragCoeff: 0.03,
     techNodeId: 'aviation',
     capabilities: {
-      wingAreaM2: 0.92,
+      wingAreaM2: 1.65,
       controlSurfaceDeflectionDeg: 22,
     },
     resolve: (v) => {
-      const len = Number(Math.max(0.8, Math.min(2.4, v.length ?? 1.6)).toFixed(2));
-      return buildWingGeometry({
-        span: 0.44,
-        rootChord: len,
-        tipChord: Number((len * 0.92).toFixed(2)),
-        tipOffsetY: -0.04,
+      const len = Number(Math.max(0.8, Math.min(2.0, v.length ?? 1.4)).toFixed(2));
+      return buildSideProfileWingGeometry({
+        chord: len,
+        thickness: 0.32,
+        style: 'elevon',
         material: 'aluminum',
-        leadingEdgeHeatTile: false,
-        hasControlFlap: true,
-        dryMassKg: Math.round(len * 22),
-        cost: Math.round(140 + len * 95),
+        dryMassKg: Math.round(len * 32),
+        cost: Math.round(180 + len * 120),
       });
     },
   },
@@ -2527,12 +2567,12 @@ export const STRUCT_AERO_DEC_PARTS: PartDefinition[] = [
     nameZh: 'VT-S 航天飞机大型垂直尾翼',
     nameEn: 'VT-S Spaceplane Vertical Tail Stabilizer',
     manufacturerId: 'galaxy_tour',
-    summaryZh: '侧视最醒目的高耸背鳍垂直尾翼，带星途蓝涂装条带与后缘控制舵面。',
-    summaryEn: 'Prominent dorsal vertical stabilizer fin featuring Starward livery striping and an integrated rudder flap.',
+    summaryZh: '侧视最醒目的高耸机背垂直尾翼，带背鳍延伸过渡边条、星途蓝涂装条带与后缘方向/减速舵面。',
+    summaryEn: 'Prominent dorsal vertical stabilizer fin featuring dorsal strake fillet, Starward livery striping, and rudder flap.',
     descriptionZh:
-      '高耸于空天飞机机尾背部的标志性垂直尾翼，前缘敷设黑色高温防热瓦，翼面印有星途蓝品牌斜带与后缘气动配平舵面，既为高速再入滑翔提供可靠的航向纵向安定性，也是整架空天飞机的颜值灵魂所在。',
+      '高耸于飞机与空天飞机机尾背部的标志性垂直安定面！前缘底部延伸出流畅的背鳍过渡边条并敷设黑色高温防热瓦，翼面印有星途蓝品牌斜带与后缘气动配平舵面，既为高速飞行提供可靠的纵向航向安定性，也是正侧面飞机剪影的颜值灵魂。',
     descriptionEn:
-      'Towering dorsal tailfin with black thermal-tile leading edge, Starward Blue livery stripe, and integrated trailing-edge rudder/speedbrake surface—anchoring high-speed stability and unmistakable spaceplane silhouette.',
+      'Towering dorsal tailfin with a smooth dorsal root strake, black thermal-tile leading edge, Starward Blue livery stripe, and integrated trailing-edge rudder/speedbrake surface.',
     availableTiers: ['R'],
     defaultVariant: { tier: 'R' },
     maxTempK: 2700,
@@ -2543,19 +2583,40 @@ export const STRUCT_AERO_DEC_PARTS: PartDefinition[] = [
       wingAreaM2: 2.4,
       controlSurfaceDeflectionDeg: 15,
     },
-    resolve: () =>
-      buildWingGeometry({
-        span: 1.68,
-        rootChord: 2.25,
+    resolve: () => {
+      const base = buildWingGeometry({
+        span: 1.72,
+        rootChord: 2.35,
         tipChord: 0.68,
-        tipOffsetY: -0.68,
+        tipOffsetY: -0.74,
         material: 'thermalWhite',
         leadingEdgeHeatTile: true,
         hasControlFlap: true,
         accentStripe: 'brandBlue',
         dryMassKg: 115,
         cost: 460,
-      }),
+      });
+      // 前缘底部流畅背鳍过渡边条 (Dorsal Fillet) 与垂尾顶端防撞红灯座
+      base.drawModules.unshift({
+        kind: 'polygon',
+        points: [
+          [-0.86, 0.42],
+          [-0.46, 0.56],
+          [-0.86, 1.38],
+        ],
+        material: 'thermalWhite',
+      });
+      base.drawModules.push({
+        kind: 'box',
+        cx: 0.78,
+        cy: -0.72,
+        width: 0.14,
+        height: 0.62,
+        radius: 0.03,
+        material: 'brandBlue',
+      });
+      return base;
+    },
   },
   {
     id: 'AER-11',

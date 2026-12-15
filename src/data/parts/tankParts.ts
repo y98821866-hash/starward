@@ -884,8 +884,8 @@ export const TANK_PARTS: PartDefinition[] = [
           kind: 'box',
           cx: 0.58,
           cy: 0,
-          width: 0.30,
-          height: Math.max(0.4, len - 0.22),
+          width: 0.32,
+          height: Math.max(0.4, len - 0.14),
           material: 'heatTile',
           panelLines: true,
         });
@@ -949,8 +949,8 @@ export const TANK_PARTS: PartDefinition[] = [
           kind: 'box',
           cx: 1.52,
           cy: 0,
-          width: 0.64,
-          height: Math.max(0.6, len - 0.34),
+          width: 0.68,
+          height: Math.max(0.6, len - 0.22),
           material: 'heatTile',
           panelLines: true,
         });

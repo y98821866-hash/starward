@@ -1816,13 +1816,13 @@ const AIR_ENGINE_AND_INTAKE_PARTS: PartDefinition[] = [
       intakeAreaM2: 0.75,
     },
     resolve: (_variant: PartVariantConfig): ResolvedPartGeometry => {
-      const w = 0.38;
-      const h = 1.25;
+      const w = 0.34;
+      const h = 1.35;
       const hh = h / 2;
       const outline: [number, number][] = [
         [-w / 2, -hh],
-        [w * 0.25, -hh],
-        [w / 2, hh * 0.45],
+        [w * 0.22, -hh],
+        [w / 2, hh * 0.46],
         [-w / 2, hh],
       ];
       return {
@@ -1852,13 +1852,16 @@ const AIR_ENGINE_AND_INTAKE_PARTS: PartDefinition[] = [
             points: outline,
             material: 'thermalWhite',
           },
+          // 朝向机头 (+y) 斜切张开的深碳黑超音速激波进气唇口
           {
-            kind: 'box',
-            cx: 0.02,
-            cy: hh * 0.52,
-            width: w * 0.65,
-            height: 0.16,
+            kind: 'polygon',
+            points: [
+              [-w * 0.46, hh * 0.36],
+              [w * 0.46, hh * 0.44],
+              [-w * 0.46, hh * 0.94],
+            ],
             material: 'carbonBlack',
+            flatShade: true,
           },
         ],
         resources: { intakeAir: 1.6 },
@@ -1917,23 +1920,37 @@ const AIR_ENGINE_AND_INTAKE_PARTS: PartDefinition[] = [
             width: D,
             material: 'thermalWhite',
           },
+          // +x 机腹连续黑色防热瓦折线（与 CMD-06 / CRW-08 / TNK-10 严丝合缝贯通）
           {
             kind: 'box',
-            cx: -0.44,
-            cy: 0.12,
-            width: 0.34,
-            height: 0.95,
-            material: 'carbonBlack',
+            cx: 0.58,
+            cy: 0,
+            width: 0.32,
+            height: h - 0.14,
+            material: 'heatTile',
             panelLines: true,
           },
+          // 侧面中上部斜切超音速进气压缩斜板与深色喉道
           {
-            kind: 'box',
-            cx: 0.44,
-            cy: 0.12,
-            width: 0.34,
-            height: 0.95,
+            kind: 'polygon',
+            points: [
+              [-0.44, -0.48],
+              [0.08, -0.48],
+              [0.08, 0.32],
+              [-0.44, 0.56],
+            ],
             material: 'titaniumGrid',
-            panelLines: true,
+          },
+          {
+            kind: 'polygon',
+            points: [
+              [-0.4, 0.18],
+              [0.04, 0.12],
+              [0.04, 0.32],
+              [-0.4, 0.52],
+            ],
+            material: 'carbonBlack',
+            flatShade: true,
           },
           {
             kind: 'interfaceRing',

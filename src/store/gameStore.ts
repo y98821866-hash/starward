@@ -433,6 +433,10 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       const reflowed = reflowBlueprintConnections(next, PART_CATALOG);
       set((st) => ({
         editorBlueprint: reflowed,
+        symmetryEnabled:
+          reflowed.facility !== st.editorBlueprint.facility
+            ? reflowed.facility !== 'sph'
+            : st.symmetryEnabled,
         undoStack: pushHistory ? [...st.undoStack.slice(-45), cloneBp(st.editorBlueprint)] : st.undoStack,
         redoStack: pushHistory ? [] : st.redoStack,
       }));
@@ -441,8 +445,10 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     loadBlueprintIntoEditor: (bp, facility) => {
       const cloned = cloneBp(bp);
       if (facility) cloned.facility = facility;
+      const reflowed = reflowBlueprintConnections(cloned, PART_CATALOG);
       set({
-        editorBlueprint: reflowBlueprintConnections(cloned, PART_CATALOG),
+        editorBlueprint: reflowed,
+        symmetryEnabled: reflowed.facility !== 'sph',
         undoStack: [],
         redoStack: [],
         selectedInstanceId: null,

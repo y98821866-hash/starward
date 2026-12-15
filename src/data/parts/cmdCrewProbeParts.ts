@@ -442,8 +442,8 @@ const CMD_PARTS: PartDefinition[] = [
       reactionWheelEcPerSec: 0.3,
     },
     resolve: (_variant: PartVariantConfig): ResolvedPartGeometry => {
-      // 07 文档 2.1：底部 S (后部连接机身)，顶部 无，总高 2.8m；气泡座舱盖长 1.2、高 0.35
-      return buildCapsuleOrPodGeometry({
+      // 07 文档 2.1：底部 S (后部连接机身)，顶部 无，总长 2.8m；正侧面机背隆起泪滴形全视野气泡座舱盖 + 前端雷达罩与空速管
+      const base = buildCapsuleOrPodGeometry({
         id: 'CMD-05',
         bottomTier: 'S',
         topTier: null,
@@ -451,9 +451,6 @@ const CMD_PARTS: PartDefinition[] = [
         shape: 'cockpitInline',
         material: 'thermalWhite',
         bellyHeatShield: false,
-        windows: [
-          { cx: 0, cy: -0.18, w: 0.35, h: 1.20, shape: 'canopy' },
-        ],
         dryMassKg: 950,
         cost: 1800,
         resources: {
@@ -461,6 +458,15 @@ const CMD_PARTS: PartDefinition[] = [
           monoprop: 12,
         },
       });
+      base.drawModules.push({
+        kind: 'stencil',
+        x: 0.18,
+        y: -0.78,
+        text: 'CMD-05',
+        sizeM: 0.085,
+        vertical: true,
+      });
+      return base;
     },
   },
   {
@@ -470,13 +476,13 @@ const CMD_PARTS: PartDefinition[] = [
     nameZh: '“苍鹰”双人航天飞机座舱',
     nameEn: 'Goshawk Orbiter Crew Cockpit',
     manufacturerId: 'starward',
-    summaryZh: '重型空天飞机双人驾驶舱，腹部铺设黑色二氧化硅防热瓦，正面六扇耐热风挡。',
-    summaryEn: 'Heavy spaceplane two-seat orbiter cockpit with black silica belly heat tiles and six reinforced forward windshields.',
+    summaryZh: '重型空天飞机双人轨道器驾驶舱（支持 M 2.5m 与 P2 1.5m 机身口径），腹部与钝鼻铺设黑色防热瓦，机背阶梯防热风挡。',
+    summaryEn: 'Reusable spaceplane two-seat orbiter cockpit (M 2.5 m or P2 1.5 m fuselage fit) with black thermal-tile belly/nose and stepped windshields.',
     descriptionZh:
-      '重型可重复使用空天往返机与单级入轨（SSTO）飞行器的标志性机头。上部涂覆高反射热控白漆，下部 40% 迎风腹部密布耐 2700K 高温的黑色防热瓦，驾驶台前方排列六扇多层石英防热风挡，内置大容量电池组、RCS 单组元推进剂与强力姿态飞轮。',
+      '重型可重复使用空天往返机与单级入轨（SSTO）飞行器的标志性侧视机头。机背涂覆高反射热控白漆并隆起阶梯式双风挡驾驶室，迎风腹部与钝圆机鼻密布耐 2700K 高温的黑色二氧化硅防热瓦，支持 M（2.5m 重型货舱机身）与 P2（1.5m 空天客舱扁平机身）双档位零台阶衔接，内置大容量电池组、前机身 RCS 单组元喷口与强力姿态飞轮。',
     descriptionEn:
-      'Signature nose section for reusable orbital spaceplanes and SSTO vehicles. Combines reflective white upper blankets with black 2700 K silica heat tiles covering the lower 40% belly, six reinforced forward windshields, generous battery storage, and powerful reaction wheels.',
-    availableTiers: ['M'],
+      'Signature side-profile nose section for reusable orbital spaceplanes and SSTO vehicles. Combines stepped dorsal windshields and white thermal blankets with a black 2700 K silica-tiled belly and RCC blunt nose cap. Supports both M (2.5 m) and P2 (1.5 m) spaceplane fuselages.',
+    availableTiers: ['M', 'P2'],
     defaultVariant: { tier: 'M' },
     maxTempK: 2700,
     crashToleranceMS: 25,
@@ -489,29 +495,23 @@ const CMD_PARTS: PartDefinition[] = [
       reactionWheelTorqueKNm: 20.0,
       reactionWheelEcPerSec: 0.75,
     },
-    resolve: (_variant: PartVariantConfig): ResolvedPartGeometry => {
-      // 07 文档 2.1：底部 M (后部)，顶部 无，总高 4.5m；六扇前窗；腹部防热瓦占下部 40%
+    resolve: (variant: PartVariantConfig): ResolvedPartGeometry => {
+      // 支持 M (2.5m, 长 4.5m) 与 P2 (1.5m, 长 3.2m) 两种机身口径无缝平齐拼接
+      const isP2 = variant.tier === 'P2';
+      const tier = isP2 ? ('P2' as const) : ('M' as const);
       return buildCapsuleOrPodGeometry({
         id: 'CMD-06',
-        bottomTier: 'M',
+        bottomTier: tier,
         topTier: null,
-        height: 4.5,
+        height: isP2 ? 3.2 : 4.5,
         shape: 'cockpitInline',
         material: 'thermalWhite',
         bellyHeatShield: true,
-        windows: [
-          { cx: -0.72, cy: -0.42, w: 0.22, h: 0.34, shape: 'trapezoid' },
-          { cx: -0.44, cy: -0.35, w: 0.25, h: 0.38, shape: 'trapezoid' },
-          { cx: -0.15, cy: -0.30, w: 0.26, h: 0.40, shape: 'trapezoid' },
-          { cx: 0.15, cy: -0.30, w: 0.26, h: 0.40, shape: 'trapezoid' },
-          { cx: 0.44, cy: -0.35, w: 0.25, h: 0.38, shape: 'trapezoid' },
-          { cx: 0.72, cy: -0.42, w: 0.22, h: 0.34, shape: 'trapezoid' },
-        ],
-        dryMassKg: 3400,
-        cost: 5600,
+        dryMassKg: isP2 ? 1950 : 3400,
+        cost: isP2 ? 3800 : 5600,
         resources: {
-          electric: 250,
-          monoprop: 50,
+          electric: isP2 ? 180 : 250,
+          monoprop: isP2 ? 35 : 50,
         },
       });
     },
@@ -1052,7 +1052,7 @@ const PRB_PARTS: PartDefinition[] = [
       },
     },
     resolve: (_variant: PartVariantConfig): ResolvedPartGeometry => {
-      // 07 文档 2.2：PRB-07 无人机核心 S，高 1.60m，鼻锥形
+      // 07 文档 2.2：PRB-07 无人机核心 S，长 1.60m，隐身侧视机头形
       const base = buildCapsuleOrPodGeometry({
         id: 'PRB-07',
         bottomTier: 'S',
@@ -1061,17 +1061,14 @@ const PRB_PARTS: PartDefinition[] = [
         shape: 'cockpitInline',
         material: 'thermalWhite',
         bellyHeatShield: true,
-        windows: [
-          { cx: 0, cy: -0.15, w: 0.22, h: 0.36, shape: 'canopy' },
-        ],
         dryMassKg: 180,
         cost: 1400,
         resources: { electric: 140 },
       });
       base.drawModules.push({
         kind: 'indicatorLight',
-        x: 0.26,
-        y: -0.45,
+        x: -0.18,
+        y: -0.42,
         radius: 0.035,
         lightRole: 'probeStatus',
       });
@@ -1589,7 +1586,7 @@ const CRW_PARTS: PartDefinition[] = [
       crewCapacity: 4,
     },
     resolve: (_variant: PartVariantConfig): ResolvedPartGeometry => {
-      // 07 文档 2.3：CRW-08 P2，长 2.5m
+      // 07 文档 2.3：CRW-08 P2，长 2.5m；正侧面视角：-x 上部为白色客舱舷窗与侧舱门，+x 下缘为贯通黑色防热瓦机腹
       const base = buildCapsuleOrPodGeometry({
         id: 'CRW-08',
         bottomTier: 'P2',
@@ -1598,24 +1595,25 @@ const CRW_PARTS: PartDefinition[] = [
         shape: 'cylinder',
         material: 'thermalWhite',
         windows: [
-          { cx: 0.12, cy: 0.80, w: 0.22, h: 0.22, shape: 'circle' },
-          { cx: 0.12, cy: 0.27, w: 0.22, h: 0.22, shape: 'circle' },
-          { cx: 0.12, cy: -0.27, w: 0.22, h: 0.22, shape: 'circle' },
-          { cx: 0.12, cy: -0.80, w: 0.22, h: 0.22, shape: 'circle' },
+          { cx: -0.24, cy: 0.86, w: 0.22, h: 0.22, shape: 'circle' },
+          { cx: -0.24, cy: 0.38, w: 0.22, h: 0.22, shape: 'circle' },
+          { cx: -0.24, cy: -0.38, w: 0.22, h: 0.22, shape: 'circle' },
+          { cx: -0.24, cy: -0.86, w: 0.22, h: 0.22, shape: 'circle' },
         ],
-        hatch: { cx: -0.35, cy: 0, w: 0.42, h: 0.65 },
+        hatch: { cx: -0.18, cy: 0, w: 0.44, h: 0.48 },
         dryMassKg: 1350,
         cost: 2200,
         resources: { electric: 80 },
       });
-      // 侧视机腹防热瓦黑边（偏右侧/机腹侧，不遮挡左舷窗）
-      base.drawModules.unshift({
+      // 侧视机腹防热瓦黑边（严格位于 +x 下缘 cx=0.58，与 CMD-06(P2) 及 TNK-10 机腹黑瓦 0 偏差贯通！）
+      base.drawModules.splice(1, 0, {
         kind: 'box',
-        cx: -0.63,
+        cx: 0.58,
         cy: 0,
-        width: 0.24,
-        height: 2.26,
+        width: 0.32,
+        height: 2.34,
         material: 'heatTile',
+        panelLines: true,
       });
       return base;
     },

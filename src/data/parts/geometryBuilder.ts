@@ -1001,33 +1001,43 @@ export function buildCapsuleOrPodGeometry(opts: {
       }
     );
   } else if (opts.shape === 'cockpitInline') {
-    // CMD-05 / CMD-06 流线机头座舱，底部精确对齐 S/M，无顶节点
+    // CMD-05 / CMD-06 / PRB-07 纯正 2D 正侧面流线飞机机头座舱，底部精确对齐 S/M/P2，无顶节点
+    const cockpitStyle: 'fighter' | 'shuttle' | 'uav' =
+      opts.id === 'CMD-06' ? 'shuttle' : opts.id === 'PRB-07' ? 'uav' : 'fighter';
+    const rH = SIZE_TIERS[opts.bottomTier].ringHeight;
+    const outline = frustumPoly(-hh, hh, dBot, dBot * 0.14);
     return {
       ...buildNoseconeGeometry({
         tier: opts.bottomTier,
         profile: 'ogive',
         material: mat,
       }),
+      width: dBot,
       height: h,
       dryMassKg: opts.dryMassKg,
       cost: opts.cost,
-      outlinePolygon: frustumPoly(-hh, hh, dBot, dBot * 0.12),
-      collisionPolygons: [frustumPoly(-hh, hh, dBot, dBot * 0.12)],
-      nodes: makeStackNodes({ height: h, topTier: null, bottomTier: opts.bottomTier }),
+      outlinePolygon: outline,
+      collisionPolygons: [outline],
+      nodes: makeStackNodes({
+        height: h,
+        topTier: null,
+        bottomTier: opts.bottomTier,
+        includeRadialSurface: true,
+        radialHalfWidth: dBot / 2,
+      }),
       drawModules: [
         {
-          kind: 'nosecone',
+          kind: 'sideCockpit',
           yBottom: -hh,
           yTop: hh,
           baseWidth: dBot,
-          profile: 'ogive',
+          style: cockpitStyle,
           material: mat,
-          heatTileBelly: opts.bellyHeatShield,
         },
         {
           kind: 'interfaceRing',
-          yCenter: -hh + SIZE_TIERS[opts.bottomTier].ringHeight / 2,
-          height: SIZE_TIERS[opts.bottomTier].ringHeight,
+          yCenter: -hh + rH / 2,
+          height: rH,
           width: dBot,
         },
         ...(opts.windows ?? []).map((w) => ({

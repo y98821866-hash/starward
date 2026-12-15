@@ -1,25 +1,26 @@
 :root {
-  --bg-base: #0B1220;
-  --panel: rgba(20, 29, 46, 0.92);
-  --panel-solid: #141D2E;
-  --panel-secondary: #1A2538;
-  --panel-input: #0F1828;
-  --part-cell: #121C2C;
-  --border: #2A3A55;
-  --accent-blue: #3DA5FF;
-  --accent-blue-hover: #62B8FF;
-  --accent-blue-active: #2C86D6;
-  --accent-amber: #FFB547;
-  --success: #4CD884;
-  --success-hover: #6BE89B;
-  --warning: #FFC24D;
-  --danger: #FF5A5F;
-  --text-primary: #E8EEF7;
-  --text-secondary: #9AA8BD;
-  --text-disabled: #5A6578;
-  --milestone-gold: #E8C66A;
-  --science-blue: #57B8FF;
-  --rep-purple: #C79BFF;
+  /* 黑白线稿主题：黑底、白线、灰阶层级 */
+  --bg-base: #000000;
+  --panel: rgba(0, 0, 0, 0.94);
+  --panel-solid: #000000;
+  --panel-secondary: #0a0a0a;
+  --panel-input: #050505;
+  --part-cell: #050505;
+  --border: #cfcfcf;
+  --accent-blue: #ffffff;
+  --accent-blue-hover: #ffffff;
+  --accent-blue-active: #bdbdbd;
+  --accent-amber: #e6e6e6;
+  --success: #ffffff;
+  --success-hover: #ffffff;
+  --warning: #bdbdbd;
+  --danger: #ffffff;
+  --text-primary: #f2f2f2;
+  --text-secondary: #a6a6a6;
+  --text-disabled: #666666;
+  --milestone-gold: #ffffff;
+  --science-blue: #d9d9d9;
+  --rep-purple: #bdbdbd;
 
   --font-sans: "PingFang SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-label: "Barlow Semi Condensed", "PingFang SC", "Noto Sans SC", sans-serif;
@@ -75,8 +76,8 @@ textarea {
 
 input::selection,
 textarea::selection {
-  background: rgba(61, 165, 255, 0.32);
-  color: #FFFFFF;
+  background: rgba(185, 185, 185, 0.32);
+  color: #ffffff;
 }
 
 .sw-tabular {
@@ -91,16 +92,16 @@ textarea::selection {
 }
 
 ::-webkit-scrollbar-track {
-  background: rgba(15, 24, 40, 0.6);
+  background: rgba(7, 7, 7, 0.6);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #2A3A55;
+  background: #111111;
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #3D547A;
+  background: #888888;
 }
 
 /* 按钮与通用控件交互反馈（01 文档 5 节 & 05 文档 4 节 & 09 文档 2.1 节） */
@@ -144,7 +145,7 @@ textarea::selection {
 
 .sw-btn:disabled {
   opacity: 0.68;
-  background: rgba(18, 28, 46, 0.85);
+  background: rgba(8, 8, 8, 0.85);
   color: var(--text-secondary);
   border-color: var(--border);
   cursor: not-allowed;
@@ -157,12 +158,12 @@ textarea::selection {
 
 .sw-btn-primary {
   background: var(--accent-blue);
-  color: #06101E;
+  color: #040404;
   font-weight: 700;
 }
 
 .sw-btn-secondary {
-  background: rgba(61, 165, 255, 0.06);
+  background: rgba(185, 185, 185, 0.06);
   border-color: var(--accent-blue);
   color: var(--accent-blue);
 }
@@ -181,14 +182,14 @@ textarea::selection {
 
 .sw-btn-danger {
   background: var(--danger);
-  color: #FFFFFF;
+  color: #ffffff;
   font-weight: 700;
 }
 
 .sw-btn-launch {
   min-height: 52px;
   background: var(--success);
-  color: #06101E;
+  color: #040404;
   font-weight: 700;
   font-size: 16px;
 }
@@ -204,7 +205,7 @@ textarea::selection {
 }
 
 .sw-btn-icon.active {
-  background: rgba(61, 165, 255, 0.2);
+  background: rgba(185, 185, 185, 0.2);
   border-color: var(--accent-blue);
   color: var(--accent-blue);
 }
@@ -309,4 +310,113 @@ textarea::selection {
 
 .sw-dialog-anim {
   animation: swDialogIn 200ms var(--ease-out-std) forwards;
+}
+
+/* ===== 黑白线稿主题覆盖层（置于文件末尾，优先级最高） ===== */
+html,
+body,
+#root {
+  background-color: #000;
+  color: var(--text-primary);
+}
+
+::-webkit-scrollbar-track {
+  background: #000;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #8a8a8a;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #ffffff;
+}
+
+input::selection,
+textarea::selection {
+  background: #ffffff;
+  color: #000000;
+}
+
+.sw-glass-panel {
+  background: rgba(0, 0, 0, 0.94);
+  border: 1px solid #cfcfcf;
+  border-radius: 4px;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.sw-btn {
+  background: #000;
+  border: 1px solid #cfcfcf;
+  border-radius: 3px;
+  color: #f2f2f2;
+  letter-spacing: 0.02em;
+}
+
+.sw-btn:not(:disabled):active {
+  background: #ffffff;
+  color: #000;
+  filter: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .sw-btn:not(:disabled):hover {
+    background: #1a1a1a;
+    filter: none;
+  }
+}
+
+.sw-btn:disabled {
+  background: #000;
+  border-color: #4a4a4a;
+  color: #666;
+  border-style: dashed;
+}
+
+.sw-btn:focus-visible {
+  outline: 1px dashed #ffffff;
+  outline-offset: 3px;
+}
+
+.sw-btn-primary,
+.sw-btn-launch {
+  background: #ffffff;
+  color: #000000;
+  border-color: #ffffff;
+}
+
+.sw-btn-primary:not(:disabled):active,
+.sw-btn-launch:not(:disabled):active {
+  background: #bdbdbd;
+  color: #000;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .sw-btn-primary:not(:disabled):hover,
+  .sw-btn-launch:not(:disabled):hover {
+    background: #e6e6e6;
+  }
+}
+
+.sw-btn-secondary {
+  background: #000;
+  border-color: #ffffff;
+  color: #ffffff;
+}
+
+.sw-btn-danger {
+  background: #000;
+  color: #ffffff;
+  border: 1px dashed #ffffff;
+}
+
+.sw-btn-icon.active {
+  background: #ffffff;
+  border-color: #ffffff;
+  color: #000000;
+}
+
+.sw-master-warning-frame {
+  border: 4px double #ffffff;
 }

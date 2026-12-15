@@ -22,9 +22,9 @@ const COMMANDER_PROFILE: AstronautProfile = {
   stupidity: 0.05,
   appearance: {
     faceShape: 0,
-    skinColor: '#F1C6A7',
+    skinColor: '#e2e2e2',
     hairStyle: 1,
-    hairColor: '#222834',
+    hairColor: '#0c0c0c',
     glasses: false,
   },
 };
@@ -147,7 +147,7 @@ export const SystemOverlays: React.FC = () => {
             right: 0,
             minHeight: 40,
             padding: '0 14px',
-            backgroundColor: 'rgba(13, 25, 46, 0.92)',
+            backgroundColor: 'rgba(7, 7, 7, 0.92)',
             borderBottom: `1px solid ${UI_COLORS.accentBlue}66`,
             display: 'flex',
             alignItems: 'center',
@@ -215,7 +215,7 @@ export const SystemOverlays: React.FC = () => {
                 style={{
                   padding: '9px 16px',
                   borderRadius: 11,
-                  backgroundColor: 'rgba(13, 22, 38, 0.92)',
+                  backgroundColor: 'rgba(6, 6, 6, 0.92)',
                   backdropFilter: 'blur(12px)',
                   border: `1px solid ${UI_COLORS.border}`,
                   borderLeft: `4px solid ${borderCol}`,
@@ -223,7 +223,7 @@ export const SystemOverlays: React.FC = () => {
                   fontWeight: 600,
                   color: UI_COLORS.textPrimary,
                   maxWidth: 390,
-                  boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+                  boxShadow: '0 8px 24px rgba(0, 0, 0, 0.45)',
                 }}
               >
                 {t.text}
@@ -246,7 +246,7 @@ export const SystemOverlays: React.FC = () => {
                 height: spotlightRect.height,
                 borderRadius: 14,
                 border: `2.5px solid ${UI_COLORS.accentBlue}`,
-                boxShadow: `0 0 0 4px rgba(61,165,255,0.25), 0 0 24px rgba(61,165,255,0.65)`,
+                boxShadow: `0 0 0 4px rgba(185, 185, 185, 0.25), 0 0 24px rgba(185, 185, 185, 0.65)`,
                 pointerEvents: 'none',
                 zIndex: 47,
               }}
@@ -353,7 +353,7 @@ export const SystemOverlays: React.FC = () => {
               style={{
                 padding: '8px 12px',
                 borderRadius: 9,
-                backgroundColor: 'rgba(61, 165, 255, 0.14)',
+                backgroundColor: 'rgba(185, 185, 185, 0.14)',
                 fontSize: 12.5,
                 color: UI_COLORS.scienceBlue,
                 fontWeight: 600,
@@ -367,7 +367,7 @@ export const SystemOverlays: React.FC = () => {
               style={{
                 padding: '12px 14px',
                 borderRadius: 10,
-                backgroundColor: 'rgba(9, 15, 26, 0.72)',
+                backgroundColor: 'rgba(4, 4, 4, 0.72)',
                 borderLeft: `3px solid ${UI_COLORS.scienceBlue}`,
                 fontSize: 13.5,
                 lineHeight: 1.6,
@@ -384,7 +384,7 @@ export const SystemOverlays: React.FC = () => {
                 gap: 10,
                 padding: 12,
                 borderRadius: 10,
-                backgroundColor: 'rgba(13, 22, 38, 0.85)',
+                backgroundColor: 'rgba(6, 6, 6, 0.85)',
                 border: `1px solid ${UI_COLORS.border}`,
               }}
             >
@@ -482,7 +482,7 @@ export const SystemOverlays: React.FC = () => {
                 gap: 10,
                 padding: 14,
                 borderRadius: 12,
-                backgroundColor: 'rgba(11, 19, 34, 0.85)',
+                backgroundColor: 'rgba(5, 5, 5, 0.85)',
                 border: `1px solid ${UI_COLORS.border}`,
               }}
             >
@@ -548,8 +548,8 @@ export const SystemOverlays: React.FC = () => {
             padding: '10px 14px',
             borderRadius: 16,
             border: `1.5px solid ${UI_COLORS.milestoneGold}`,
-            backgroundColor: 'rgba(14, 20, 34, 0.92)',
-            boxShadow: '0 10px 32px rgba(0, 0, 0, 0.6), 0 0 20px rgba(232, 198, 106, 0.22)',
+            backgroundColor: 'rgba(6, 6, 6, 0.92)',
+            boxShadow: '0 10px 32px rgba(0, 0, 0, 0.6), 0 0 20px rgba(220, 220, 220, 0.22)',
             display: 'flex',
             alignItems: 'center',
             gap: 14,
@@ -559,13 +559,13 @@ export const SystemOverlays: React.FC = () => {
           <svg width={52} height={56} viewBox="0 0 48 52" fill="none" style={{ flexShrink: 0 }}>
             <polygon
               points="24,2 45,14 45,38 24,50 3,38 3,14"
-              fill="rgba(232,198,106,0.26)"
+              fill="rgba(220, 220, 220, 0.26)"
               stroke={UI_COLORS.milestoneGold}
               strokeWidth="2.6"
             />
             <polygon
               points="24,8 39,17 39,35 24,44 9,35 9,17"
-              stroke="#FFF3C4"
+              stroke="#f7f7f7"
               strokeWidth="1.3"
             />
             <path
@@ -578,7 +578,7 @@ export const SystemOverlays: React.FC = () => {
             <div style={{ fontSize: 11.5, fontWeight: 700, color: UI_COLORS.milestoneGold, letterSpacing: '0.08em' }}>
               {lang === 'zh' ? '达成历史性航天里程碑' : 'MILESTONE ACHIEVED'}
             </div>
-            <div style={{ fontSize: 17, fontWeight: 700, color: '#FFFFFF', marginTop: 1 }}>
+            <div style={{ fontSize: 17, fontWeight: 700, color: '#ffffff', marginTop: 1 }}>
               {lang === 'zh' ? pendingMedal.nameZh : pendingMedal.nameEn}
             </div>
             <div style={{ fontSize: 12, color: UI_COLORS.textSecondary, marginTop: 2 }}>
@@ -658,7 +658,7 @@ export const SystemOverlays: React.FC = () => {
             style={{
               padding: '10px 12px',
               borderRadius: 10,
-              backgroundColor: 'rgba(10, 17, 30, 0.72)',
+              backgroundColor: 'rgba(5, 5, 5, 0.72)',
               border: `1px solid ${UI_COLORS.border}`,
               display: 'flex',
               flexDirection: 'column',
@@ -746,7 +746,7 @@ export const SystemOverlays: React.FC = () => {
           style={{
             position: 'fixed',
             inset: 0,
-            backgroundColor: '#0B1220',
+            backgroundColor: '#050505',
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
@@ -758,9 +758,9 @@ export const SystemOverlays: React.FC = () => {
           }}
         >
           <div className="sw-ipad-rotate-anim" style={{ width: 120, height: 120, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <ActionIcon name="ipadRotate" size={112} color="#FFFFFF" />
+            <ActionIcon name="ipadRotate" size={112} color="#ffffff" />
           </div>
-          <h2 style={{ margin: 0, fontSize: 22, fontWeight: 700, color: '#FFFFFF' }}>
+          <h2 style={{ margin: 0, fontSize: 22, fontWeight: 700, color: '#ffffff' }}>
             {lang === 'zh' ? '请将 iPad 横过来游玩' : 'Please Rotate Your iPad to Landscape'}
           </h2>
           <p style={{ margin: 0, maxWidth: 360, fontSize: 14, color: UI_COLORS.textSecondary, lineHeight: 1.6 }}>

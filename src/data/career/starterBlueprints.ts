@@ -23,6 +23,10 @@ function buildStackedBlueprint(opts: {
     variant: PartVariantConfig;
     parentInstanceId: string;
     offsetY?: number;
+    /** 挂载方位：ventral(+x 机腹/右侧)、dorsal(-x 机背/左侧)、lateral(机身侧面贴附)、both(±x 双侧镜像) */
+    side?: 'ventral' | 'dorsal' | 'lateral' | 'both';
+    /** lateral 侧面贴附时的横向相对位置 (-0.4 ~ +0.4，正值偏机腹下单翼) */
+    lateralFraction?: number;
     mirrorBothSides?: boolean;
     stageIndex: number;
     initialDeployed?: boolean;
@@ -67,9 +71,57 @@ function buildStackedBlueprint(opts: {
         radDef.capabilities.isFairing ||
         radDef.capabilities.parachute
     );
-    const rx = hostGeo.width / 2 + radGeo.width / 2 - 0.02;
     const ry = host.y + (rad.offsetY ?? 0);
+    const resolvedSide: 'ventral' | 'dorsal' | 'lateral' | 'both' =
+      rad.side ?? (rad.mirrorBothSides ? 'both' : 'ventral');
+    const hasSurfaceNode = radGeo.nodes.some((n) => n.type === 'surface');
 
+    if (resolvedSide === 'lateral' || (hasSurfaceNode && resolvedSide !== 'both')) {
+      const lx = hostGeo.width * (rad.lateralFraction ?? 0.18);
+      parts.push({
+        instanceId: `${rad.instanceId}_S`,
+        partId: rad.partId,
+        variant: rad.variant,
+        x: Number(lx.toFixed(6)),
+        y: Number(ry.toFixed(6)),
+        rotation: 0,
+        mirrored: false,
+        parentInstanceId: host.instanceId,
+        attachedNodeId: hasSurfaceNode ? 'surface' : 'radial',
+        stageIndex: rad.stageIndex,
+        initialDeployed: rad.initialDeployed,
+      });
+      if (isStageableRadial) {
+        if (!extraStageMap.has(rad.stageIndex)) extraStageMap.set(rad.stageIndex, []);
+        extraStageMap.get(rad.stageIndex)!.push(`${rad.instanceId}_S`);
+      }
+      continue;
+    }
+
+    const rx = hostGeo.width / 2 + radGeo.width / 2 - 0.02;
+
+    if (resolvedSide === 'dorsal') {
+      parts.push({
+        instanceId: `${rad.instanceId}_D`,
+        partId: rad.partId,
+        variant: rad.variant,
+        x: Number((-rx).toFixed(6)),
+        y: Number(ry.toFixed(6)),
+        rotation: 0,
+        mirrored: true,
+        parentInstanceId: host.instanceId,
+        attachedNodeId: 'radial',
+        stageIndex: rad.stageIndex,
+        initialDeployed: rad.initialDeployed,
+      });
+      if (isStageableRadial) {
+        if (!extraStageMap.has(rad.stageIndex)) extraStageMap.set(rad.stageIndex, []);
+        extraStageMap.get(rad.stageIndex)!.push(`${rad.instanceId}_D`);
+      }
+      continue;
+    }
+
+    const isBoth = resolvedSide === 'both';
     parts.push({
       instanceId: `${rad.instanceId}_R`,
       partId: rad.partId,
@@ -78,9 +130,9 @@ function buildStackedBlueprint(opts: {
       y: Number(ry.toFixed(6)),
       rotation: 0,
       mirrored: false,
-      symmetryPartnerId: rad.mirrorBothSides ? `${rad.instanceId}_L` : undefined,
+      symmetryPartnerId: isBoth ? `${rad.instanceId}_L` : undefined,
       parentInstanceId: host.instanceId,
-      attachedNodeId: 'radial',
+      attachedNodeId: hasSurfaceNode ? 'surface' : 'radial',
       stageIndex: rad.stageIndex,
       initialDeployed: rad.initialDeployed,
     });
@@ -89,7 +141,7 @@ function buildStackedBlueprint(opts: {
       extraStageMap.get(rad.stageIndex)!.push(`${rad.instanceId}_R`);
     }
 
-    if (rad.mirrorBothSides) {
+    if (isBoth) {
       parts.push({
         instanceId: `${rad.instanceId}_L`,
         partId: rad.partId,
@@ -100,7 +152,7 @@ function buildStackedBlueprint(opts: {
         mirrored: true,
         symmetryPartnerId: `${rad.instanceId}_R`,
         parentInstanceId: host.instanceId,
-        attachedNodeId: 'radial',
+        attachedNodeId: hasSurfaceNode ? 'surface' : 'radial',
         stageIndex: rad.stageIndex,
         initialDeployed: rad.initialDeployed,
       });
@@ -262,11 +314,11 @@ export const STARTER_BLUEPRINTS: Blueprint[] = [
     stages: [['boostEng'], ['dec1', 'upperEng'], ['dec2', 'ion']],
   }),
 
-  // 6. 雷鸟·环球观光侦察机（机库跑道水平起飞，低空巡游地球 67 地貌与 45 地标神器！）
+  // 6. 雷鸟·环球观光侦察机（机库跑道水平起飞，纯正 2D 正侧面构型：气泡座舱 + 机背高耸垂尾 + 中下腹后掠翼与鸭翼 + 机腹前三点起落架）
   buildStackedBlueprint({
     id: 'preset_thunderbird_jet',
     name: '雷鸟·环球地貌观光涡喷机',
-    description: '从赤道星港沥青跑道水平滑跑起飞的高速喷气侦察机。超长航程纯航空煤油贮箱，最适合低空飞越珠峰、张家界、科罗拉多大峡谷欣赏地名标题卡！',
+    description: '从赤道星港跑道水平滑跑起飞的超音速喷气侦察机。流线气泡座舱、42°后掠主翼与高耸垂直尾翼一应俱全，超长航程纯航空煤油贮箱最适合低空飞越珠峰、张家界、科罗拉多大峡谷欣赏地名标题卡！',
     facility: 'sph',
     stackTopToBottom: [
       { instanceId: 'cockpit', partId: 'CMD-05', variant: { tier: 'S' }, stageIndex: 0 },
@@ -275,32 +327,35 @@ export const STARTER_BLUEPRINTS: Blueprint[] = [
       { instanceId: 'jet', partId: 'AIR-03', variant: { tier: 'S' }, stageIndex: 0 },
     ],
     radialAddons: [
-      { instanceId: 'wing', partId: 'AER-06', variant: { tier: 'R' }, parentInstanceId: 'jfTank', offsetY: -0.4, mirrorBothSides: true, stageIndex: 0 },
-      { instanceId: 'canard', partId: 'AER-08', variant: { tier: 'R' }, parentInstanceId: 'cockpit', offsetY: -0.6, mirrorBothSides: true, stageIndex: 0 },
-      { instanceId: 'gearF', partId: 'LND-11', variant: { tier: 'R' }, parentInstanceId: 'intake', offsetY: 0, mirrorBothSides: false, stageIndex: 0, initialDeployed: true },
-      { instanceId: 'gearR', partId: 'LND-11', variant: { tier: 'R' }, parentInstanceId: 'jfTank', offsetY: -1.3, mirrorBothSides: false, stageIndex: 0, initialDeployed: true },
+      { instanceId: 'vtail', partId: 'AER-10', variant: { tier: 'R' }, parentInstanceId: 'jfTank', offsetY: -1.05, side: 'dorsal', stageIndex: 0 },
+      { instanceId: 'wing', partId: 'AER-07', variant: { tier: 'R' }, parentInstanceId: 'jfTank', offsetY: -0.25, side: 'lateral', lateralFraction: 0.18, stageIndex: 0 },
+      { instanceId: 'canard', partId: 'AER-08', variant: { tier: 'R' }, parentInstanceId: 'intake', offsetY: 0.15, side: 'lateral', lateralFraction: 0.1, stageIndex: 0 },
+      { instanceId: 'gearF', partId: 'LND-11', variant: { tier: 'R', length: 1.4 }, parentInstanceId: 'intake', offsetY: 0.1, side: 'ventral', stageIndex: 0, initialDeployed: true },
+      { instanceId: 'gearR', partId: 'LND-11', variant: { tier: 'R', length: 1.4 }, parentInstanceId: 'jfTank', offsetY: -1.15, side: 'ventral', stageIndex: 0, initialDeployed: true },
     ],
     stages: [['jet']],
   }),
 
-  // 7. 苍鹰·单级入轨空天飞机 (SSTO)
+  // 7. 苍鹰·单级入轨空天飞机 (SSTO)（纯正 2D 正侧面航天飞机构型：全贯通黑瓦防热机腹 + 阶梯风挡钝鼻 + 高耸背垂尾 + 4m 大后掠三角翼）
   buildStackedBlueprint({
     id: 'preset_falcon_ssto',
     name: '苍鹰·双模单级入轨空天飞机 (SSTO)',
-    description: '采用狂飙吸气/火箭双模发动机与防热瓦机身，在大气层内以吸气模式加速至高超音速，随后切换闭式火箭循环直接冲入低地球轨道！',
+    description: '采用狂飙吸气/火箭双模发动机与全贯通黑色防热瓦升力体机身，在大气层内以吸气模式加速至高超音速，随后切换闭式火箭循环直接冲入低地球轨道！',
     facility: 'sph',
     stackTopToBottom: [
-      { instanceId: 'cockpit', partId: 'CMD-06', variant: { tier: 'M' }, stageIndex: 0 },
+      { instanceId: 'cockpit', partId: 'CMD-06', variant: { tier: 'P2' }, stageIndex: 0 },
       { instanceId: 'cabin', partId: 'CRW-08', variant: { tier: 'P2' }, stageIndex: 0 },
-      { instanceId: 'p2Tank', partId: 'TNK-10', variant: { tier: 'P2', length: 6.0 }, stageIndex: 0 },
-      { instanceId: 'p2Adapt', partId: 'STR-08', variant: { tier: 'S', topTier: 'P2', bottomTier: 'S' }, stageIndex: 0 },
+      { instanceId: 'inlineIntake', partId: 'AIR-09', variant: { tier: 'P2' }, stageIndex: 0 },
+      { instanceId: 'p2Tank', partId: 'TNK-10', variant: { tier: 'P2', length: 5.5 }, stageIndex: 0 },
+      { instanceId: 'p2Adapt', partId: 'STR-08', variant: { tier: 'S', topTier: 'P2', bottomTier: 'S', coneProfile: 'smooth', skin: 'thermalWhite' }, stageIndex: 0 },
       { instanceId: 'rapier', partId: 'AIR-04', variant: { tier: 'S' }, stageIndex: 0 },
     ],
     radialAddons: [
-      { instanceId: 'deltaWing', partId: 'AER-06', variant: { tier: 'R' }, parentInstanceId: 'p2Tank', offsetY: -0.8, mirrorBothSides: true, stageIndex: 0 },
-      { instanceId: 'intakeSide', partId: 'AIR-08', variant: { tier: 'R' }, parentInstanceId: 'cabin', offsetY: 0, mirrorBothSides: true, stageIndex: 0 },
-      { instanceId: 'gearNose', partId: 'LND-11', variant: { tier: 'R' }, parentInstanceId: 'cockpit', offsetY: -0.8, mirrorBothSides: false, stageIndex: 0, initialDeployed: true },
-      { instanceId: 'gearMain', partId: 'LND-11', variant: { tier: 'R' }, parentInstanceId: 'p2Tank', offsetY: -1.8, mirrorBothSides: false, stageIndex: 0, initialDeployed: true },
+      { instanceId: 'vtail', partId: 'AER-10', variant: { tier: 'R' }, parentInstanceId: 'p2Tank', offsetY: -1.55, side: 'dorsal', stageIndex: 0 },
+      { instanceId: 'deltaWing', partId: 'AER-06', variant: { tier: 'R', length: 4.0 }, parentInstanceId: 'p2Tank', offsetY: -0.65, side: 'lateral', lateralFraction: 0.22, stageIndex: 0 },
+      { instanceId: 'canard', partId: 'AER-08', variant: { tier: 'R' }, parentInstanceId: 'cabin', offsetY: 0.55, side: 'lateral', lateralFraction: 0.1, stageIndex: 0 },
+      { instanceId: 'gearNose', partId: 'LND-11', variant: { tier: 'R', length: 1.4 }, parentInstanceId: 'cabin', offsetY: 0.45, side: 'ventral', stageIndex: 0, initialDeployed: true },
+      { instanceId: 'gearMain', partId: 'LND-11', variant: { tier: 'R', length: 1.4 }, parentInstanceId: 'p2Tank', offsetY: -1.55, side: 'ventral', stageIndex: 0, initialDeployed: true },
     ],
     stages: [['rapier']],
   }),

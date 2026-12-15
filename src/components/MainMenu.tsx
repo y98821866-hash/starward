@@ -15,7 +15,7 @@ interface MainMenuProps {
 
 /**
  * 01 文档 7.1 节：主菜单
- * - 低轨道看地球晨昏线动态背景 + 右侧日出暖光 (#FF9A5A -> #FFD08A) + 40s 循环火箭剪影 + 20s ±1.5% 呼吸镜头
+ * - 低轨道看地球晨昏线动态背景 + 右侧日出暖光 (#cfcfcf -> #e6e6e6) + 40s 循环火箭剪影 + 20s ±1.5% 呼吸镜头
  * - 隐藏彩蛋：连续点击标志上的小火箭 5 次，背景切换为一整列“星链微卫星列车”划过地球晨昏线！
  */
 export const MainMenu: React.FC<MainMenuProps> = ({
@@ -62,9 +62,9 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
       // 深空底色
       const bg = ctx.createLinearGradient(0, 0, w * 0.85, h);
-      bg.addColorStop(0, '#040711');
-      bg.addColorStop(0.65, '#0B1220');
-      bg.addColorStop(1, '#132444');
+      bg.addColorStop(0, '#020202');
+      bg.addColorStop(0.65, '#050505');
+      bg.addColorStop(1, '#0a0a0a');
       ctx.fillStyle = bg;
       ctx.fillRect(-30, -30, w + 60, h + 60);
 
@@ -83,7 +83,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         ctx.fill();
       }
 
-      // 下方 1/3 地球巨型弧面 + 右侧晨光升起 (#FF9A5A -> #FFD08A)
+      // 下方 1/3 地球巨型弧面 + 右侧晨光升起 (#cfcfcf -> #e6e6e6)
       const earthR = Math.max(w, h) * 1.45;
       const earthCx = w * 0.56;
       const earthCy = h * 0.68 + earthR;
@@ -92,18 +92,18 @@ export const MainMenu: React.FC<MainMenuProps> = ({
       const sunriseX = w * 0.82;
       const sunriseY = h * 0.69;
       const sunGlow = ctx.createRadialGradient(sunriseX, sunriseY, 10, sunriseX, sunriseY, w * 0.48);
-      sunGlow.addColorStop(0, 'rgba(255, 224, 150, 0.78)');
-      sunGlow.addColorStop(0.24, 'rgba(255, 154, 90, 0.36)');
-      sunGlow.addColorStop(0.55, 'rgba(61, 165, 255, 0.16)');
-      sunGlow.addColorStop(1, 'rgba(11, 18, 32, 0)');
+      sunGlow.addColorStop(0, 'rgba(237, 237, 237, 0.78)');
+      sunGlow.addColorStop(0.24, 'rgba(207, 207, 207, 0.36)');
+      sunGlow.addColorStop(0.55, 'rgba(185, 185, 185, 0.16)');
+      sunGlow.addColorStop(1, 'rgba(5, 5, 5, 0)');
       ctx.fillStyle = sunGlow;
       ctx.fillRect(-30, -30, w + 60, h + 60);
 
       // 地球大气层边缘蓝金辉光
       const atmoGrad = ctx.createRadialGradient(earthCx, earthCy, earthR - 6, earthCx, earthCy, earthR + 48);
-      atmoGrad.addColorStop(0, 'rgba(111, 184, 255, 0.75)');
-      atmoGrad.addColorStop(0.4, 'rgba(61, 165, 255, 0.25)');
-      atmoGrad.addColorStop(1, 'rgba(61, 165, 255, 0)');
+      atmoGrad.addColorStop(0, 'rgba(203, 203, 203, 0.75)');
+      atmoGrad.addColorStop(0.4, 'rgba(185, 185, 185, 0.25)');
+      atmoGrad.addColorStop(1, 'rgba(185, 185, 185, 0)');
       ctx.fillStyle = atmoGrad;
       ctx.beginPath();
       ctx.arc(earthCx, earthCy, earthR + 48, Math.PI * 1.15, Math.PI * 1.85);
@@ -116,10 +116,10 @@ export const MainMenu: React.FC<MainMenuProps> = ({
       ctx.clip();
 
       const surfGrad = ctx.createLinearGradient(w * 0.15, h * 0.7, w * 0.92, h * 0.7);
-      surfGrad.addColorStop(0, '#050914');
-      surfGrad.addColorStop(0.45, '#0B1A34');
-      surfGrad.addColorStop(0.72, '#1A4B84');
-      surfGrad.addColorStop(1, '#3B82C4');
+      surfGrad.addColorStop(0, '#030303');
+      surfGrad.addColorStop(0.45, '#070707');
+      surfGrad.addColorStop(0.72, '#787878');
+      surfGrad.addColorStop(1, '#a5a5a5');
       ctx.fillStyle = surfGrad;
       ctx.fillRect(0, h * 0.55, w, h * 0.5);
 
@@ -129,7 +129,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
       for (let c = 0; c < 7; c++) {
         const a0 = -Math.PI * 0.61 + c * 0.068 + ((elapsed * 0.0018) % 0.18);
         const span = 0.028 + (c % 3) * 0.016;
-        ctx.strokeStyle = c % 2 === 0 ? 'rgba(235, 245, 255, 0.13)' : 'rgba(255, 224, 190, 0.1)';
+        ctx.strokeStyle = c % 2 === 0 ? 'rgba(248, 248, 248, 0.13)' : 'rgba(240, 240, 240, 0.1)';
         ctx.lineWidth = 5 + (c % 3) * 3;
         ctx.beginPath();
         ctx.arc(earthCx, earthCy, earthR - 10 - c * 14, a0, a0 + span);
@@ -137,7 +137,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
       }
       ctx.restore();
 
-      // 左侧夜面城市群琥珀暖光点阵 (#FFC66B) 与柔和光晕
+      // 左侧夜面城市群琥珀暖光点阵 (#e1e1e1) 与柔和光晕
       for (let k = 0; k < 38; k++) {
         const cluster = k % 5;
         const baseU = 0.1 + cluster * 0.08 + (((k * 29) % 17) - 8) * 0.0045;
@@ -145,7 +145,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         const cxCity = w * baseU;
         const cyCity = h * baseV;
         const rCity = k % 4 === 0 ? 1.9 : 1.05;
-        ctx.fillStyle = k % 4 === 0 ? 'rgba(255, 210, 130, 0.85)' : 'rgba(255, 192, 98, 0.52)';
+        ctx.fillStyle = k % 4 === 0 ? 'rgba(231, 231, 231, 0.85)' : 'rgba(222, 222, 222, 0.52)';
         ctx.beginPath();
         ctx.arc(cxCity, cyCity, rCity, 0, Math.PI * 2);
         ctx.fill();
@@ -153,12 +153,12 @@ export const MainMenu: React.FC<MainMenuProps> = ({
       ctx.restore();
 
       // 地球双层瑞利大气薄辉边缘
-      ctx.strokeStyle = 'rgba(110, 190, 255, 0.28)';
+      ctx.strokeStyle = 'rgba(205, 205, 205, 0.28)';
       ctx.lineWidth = 7;
       ctx.beginPath();
       ctx.arc(earthCx, earthCy, earthR + 2, Math.PI * 1.18, Math.PI * 1.82);
       ctx.stroke();
-      ctx.strokeStyle = 'rgba(185, 228, 255, 0.76)';
+      ctx.strokeStyle = 'rgba(233, 233, 233, 0.76)';
       ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.arc(earthCx, earthCy, earthR, Math.PI * 1.2, Math.PI * 1.8);
@@ -175,7 +175,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         for (let s = 0; s < 16; s++) {
           const sx = rx - Math.cos(rAngle) * s * 22;
           const sy = ry - Math.sin(rAngle) * s * 22;
-          ctx.fillStyle = 'rgba(220, 240, 255, 0.9)';
+          ctx.fillStyle = 'rgba(244, 244, 244, 0.9)';
           ctx.beginPath();
           ctx.arc(sx, sy, 1.9, 0, Math.PI * 2);
           ctx.fill();
@@ -186,9 +186,9 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         ctx.rotate(rAngle);
         // 尾焰长拖尾
         const pg = ctx.createLinearGradient(-4, 0, -58, 0);
-        pg.addColorStop(0, 'rgba(255, 240, 200, 0.95)');
-        pg.addColorStop(0.35, 'rgba(255, 165, 70, 0.55)');
-        pg.addColorStop(1, 'rgba(255, 106, 43, 0)');
+        pg.addColorStop(0, 'rgba(246, 246, 246, 0.95)');
+        pg.addColorStop(0.35, 'rgba(210, 210, 210, 0.55)');
+        pg.addColorStop(1, 'rgba(184, 184, 184, 0)');
         ctx.fillStyle = pg;
         ctx.beginPath();
         ctx.moveTo(-4, -2.5);
@@ -199,7 +199,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         ctx.fill();
 
         // 火箭小剪影
-        ctx.fillStyle = '#E8EEF7';
+        ctx.fillStyle = '#f4f4f4';
         ctx.beginPath();
         ctx.moveTo(14, 0);
         ctx.lineTo(5, -3.5);
@@ -396,10 +396,10 @@ const MenuButton: React.FC<{ label: string; highlight?: boolean; onClick: () => 
         justifyContent: 'flex-start',
         borderRadius: 8,
         backgroundColor: highlight
-          ? 'rgba(61, 165, 255, 0.18)'
+          ? 'rgba(185, 185, 185, 0.18)'
           : hovered
-            ? 'rgba(20, 29, 46, 0.88)'
-            : 'rgba(20, 29, 46, 0.68)',
+            ? 'rgba(8, 8, 8, 0.88)'
+            : 'rgba(8, 8, 8, 0.68)',
         backdropFilter: 'blur(8px)',
         WebkitBackdropFilter: 'blur(8px)',
         border: `1px solid ${highlight || hovered ? UI_COLORS.accentBlue : UI_COLORS.border}`,

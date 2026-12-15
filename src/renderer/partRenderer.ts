@@ -1628,31 +1628,152 @@ function drawSingleModule(ctx: CanvasRenderingContext2D, mod: DrawModule, env: M
       const ax = mx(mod.anchorX);
       const ay = mod.anchorY;
       ctx.save();
-      if (mod.style === 'wheel' || mod.style === 'gearFixed' || mod.style === 'gearRetract') {
-        const p = mod.style === 'gearFixed' || mod.style === 'wheel' ? 1 : deployP;
-        // 舱门外壳
-        ctx.fillStyle = MATERIAL_PALETTES.aluminum.base;
-        ctx.fillRect(ax - mod.stowedWidth / 2, ay - mod.stowedHeight / 2, mod.stowedWidth, mod.stowedHeight);
-        if (p > 0.05) {
+      if (mod.style === 'gearFixed' || mod.style === 'gearRetract') {
+        const p = mod.style === 'gearFixed' ? 1 : deployP;
+        const baseEdgeX = mx(-env.geo.width / 2);
+        const housingThick = Math.min(mod.stowedWidth, 0.24);
+        const hx0 = dir > 0 ? baseEdgeX : baseEdgeX - housingThick;
+        const hy0 = -mod.stowedHeight * 0.44;
+        const hhBox = mod.stowedHeight * 0.88;
+
+        if (p > 0.04) {
           const wheelR = mod.footWidth * 0.5;
           const wx = ax + dir * mod.reachX * p;
           const wy = ay - mod.reachY * p;
-          ctx.strokeStyle = MATERIAL_PALETTES.aluminum.highlight;
-          ctx.lineWidth = Math.max(onePx * 2, 0.07);
+
+          // 后部液压斜撑锁定连杆 (Drag Brace)
+          const braceRootY = ay + mod.stowedHeight * 0.24;
+          const midStrutX = ax + (wx - ax) * 0.58;
+          const midStrutY = ay + (wy - ay) * 0.58;
+          ctx.strokeStyle = MATERIAL_PALETTES.stainless.shadow;
+          ctx.lineWidth = Math.max(onePx * 1.6, 0.042);
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(ax + dir * 0.04, braceRootY);
+          ctx.lineTo(midStrutX, midStrutY);
+          ctx.stroke();
+
+          // 前置剪刀形防扭连杆 (Torque Scissor Links)
+          const kneeX = midStrutX + dir * 0.03;
+          const kneeY = midStrutY + wheelR * 0.55;
+          ctx.strokeStyle = MATERIAL_PALETTES.aluminum.shadow;
+          ctx.lineWidth = Math.max(onePx * 1.3, 0.03);
+          ctx.beginPath();
+          ctx.moveTo(midStrutX, midStrutY + 0.06);
+          ctx.lineTo(kneeX, kneeY - 0.05);
+          ctx.lineTo(wx - dir * 0.04, wy + wheelR * 0.35);
+          ctx.stroke();
+
+          // 主油气减震支柱外筒 + 镀铬内活塞杆
+          ctx.strokeStyle = MATERIAL_PALETTES.aluminum.base;
+          ctx.lineWidth = Math.max(onePx * 2.6, 0.085);
           ctx.beginPath();
           ctx.moveTo(ax, ay);
+          ctx.lineTo(ax + (wx - ax) * 0.66, ay + (wy - ay) * 0.66);
+          ctx.stroke();
+
+          ctx.strokeStyle = MATERIAL_PALETTES.stainless.highlight;
+          ctx.lineWidth = Math.max(onePx * 2.0, 0.058);
+          ctx.beginPath();
+          ctx.moveTo(ax + (wx - ax) * 0.62, ay + (wy - ay) * 0.62);
           ctx.lineTo(wx, wy);
           ctx.stroke();
-          // 橡胶轮胎 + 轮毂
-          ctx.fillStyle = MATERIAL_PALETTES.rubber.base;
+
+          // 航空厚壁橡胶轮胎 + 铝合金轮毂 + 盘式刹车卡钳
+          ctx.fillStyle = MATERIAL_PALETTES.rubber.dark;
           ctx.beginPath();
           ctx.arc(wx, wy, wheelR, 0, Math.PI * 2);
           ctx.fill();
-          ctx.fillStyle = MATERIAL_PALETTES.aluminum.base;
+
+          ctx.fillStyle = MATERIAL_PALETTES.rubber.base;
           ctx.beginPath();
-          ctx.arc(wx, wy, wheelR * 0.45, 0, Math.PI * 2);
+          ctx.arc(wx, wy, wheelR * 0.84, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = MATERIAL_PALETTES.aluminum.highlight;
+          ctx.beginPath();
+          ctx.arc(wx, wy, wheelR * 0.48, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = MATERIAL_PALETTES.titaniumGrid.dark;
+          ctx.beginPath();
+          ctx.arc(wx, wy, wheelR * 0.22, 0, Math.PI * 2);
           ctx.fill();
         }
+
+        // 紧贴机腹的流线型轮舱整流包皮 (Blister Fairing) 与黑色防热瓦舱门
+        ctx.fillStyle =
+          mod.style === 'gearRetract'
+            ? MATERIAL_PALETTES.thermalWhite.base
+            : MATERIAL_PALETTES.aluminum.base;
+        ctx.beginPath();
+        ctx.roundRect(hx0, hy0, housingThick, hhBox, 0.05);
+        ctx.fill();
+        ctx.strokeStyle = hexToRgba(MATERIAL_PALETTES.aluminum.dark, 0.65);
+        ctx.lineWidth = onePx;
+        ctx.stroke();
+
+        if (mod.style === 'gearRetract') {
+          const tileThick = housingThick * 0.42;
+          const tx0 = dir > 0 ? hx0 + housingThick - tileThick : hx0;
+          ctx.fillStyle = MATERIAL_PALETTES.heatTile.base;
+          ctx.beginPath();
+          ctx.roundRect(tx0, hy0 + 0.02, tileThick, hhBox - 0.04, 0.03);
+          ctx.fill();
+
+          // 放下状态下的侧掀防热轮舱折门边缘
+          if (p > 0.15) {
+            ctx.strokeStyle = MATERIAL_PALETTES.thermalWhite.highlight;
+            ctx.lineWidth = Math.max(onePx * 1.6, 0.036);
+            ctx.beginPath();
+            const doorX = dir > 0 ? hx0 + housingThick + 0.05 * p : hx0 - 0.05 * p;
+            ctx.moveTo(doorX, hy0 + hhBox * 0.14);
+            ctx.lineTo(doorX, hy0 + hhBox * 0.78);
+            ctx.stroke();
+          }
+        }
+      } else if (mod.style === 'wheel') {
+        // 探测车驱动轮（保持全地形悬挂摇臂与轮胎）
+        ctx.fillStyle = MATERIAL_PALETTES.carbonBlack.base;
+        ctx.fillRect(ax - mod.stowedWidth * 0.3, ay - mod.stowedHeight * 0.25, mod.stowedWidth * 0.6, mod.stowedHeight * 0.5);
+        const wheelR = mod.footWidth * 0.5;
+        const wx = ax + dir * mod.reachX;
+        const wy = ay - mod.reachY;
+        ctx.strokeStyle = MATERIAL_PALETTES.aluminum.highlight;
+        ctx.lineWidth = Math.max(onePx * 2.2, 0.075);
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(wx, wy);
+        ctx.stroke();
+        ctx.fillStyle = MATERIAL_PALETTES.rubber.base;
+        ctx.beginPath();
+        ctx.arc(wx, wy, wheelR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = MATERIAL_PALETTES.aluminum.base;
+        ctx.beginPath();
+        ctx.arc(wx, wy, wheelR * 0.48, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (mod.style === 'skid') {
+        // SK-15 铬镍合金耐热弓形着陆滑橇侧视图
+        const p = env.def.capabilities.isDeployable ? deployP : 1;
+        const fx = ax + dir * mod.reachX * p;
+        const fy = ay - mod.stowedHeight * 0.3 - mod.reachY * p;
+        ctx.strokeStyle = MATERIAL_PALETTES.titaniumGrid.highlight;
+        ctx.lineWidth = Math.max(onePx * 2.2, 0.065);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(ax, ay + mod.stowedHeight * 0.28);
+        ctx.quadraticCurveTo(ax + dir * mod.reachX * 0.35, (ay + fy) * 0.5, fx, fy);
+        ctx.stroke();
+        // 平行机身方向的长条耐磨滑靴（沿 y 轴展开，前端微翘防绊）
+        const skidLen = mod.footWidth;
+        ctx.strokeStyle = MATERIAL_PALETTES.stainless.highlight;
+        ctx.lineWidth = Math.max(onePx * 2.4, 0.06);
+        ctx.beginPath();
+        ctx.moveTo(fx, fy - skidLen * 0.45);
+        ctx.lineTo(fx, fy + skidLen * 0.38);
+        ctx.lineTo(fx - dir * 0.07, fy + skidLen * 0.52);
+        ctx.stroke();
       } else if (mod.style === 'airbag') {
         const r = mod.stowedWidth * 0.5 + deployP * mod.reachX;
         ctx.fillStyle = createSphereRadialGradient(ctx, ax, ay, r, 'thermalWhite', true);
@@ -1841,6 +1962,512 @@ function drawSingleModule(ctx: CanvasRenderingContext2D, mod: DrawModule, env: M
       ctx.beginPath();
       ctx.arc(lx, mod.y, Math.max(onePx * 1.2, mod.radius), 0, Math.PI * 2);
       ctx.fill();
+      ctx.restore();
+      break;
+    }
+
+    case 'sideCockpit': {
+      // 纯正 2D 正侧面飞机机头座舱（SPH 与跑道中：-x 为机背朝天，+x 为机腹朝地，+y 为机头朝右，-y 为机尾朝左）
+      const D = mod.baseWidth;
+      const yB = mod.yBottom;
+      const yT = mod.yTop;
+      const H = yT - yB;
+      const nightLit = Boolean(dyn.isNightOrShadow || dyn.lightsOn);
+
+      ctx.save();
+      if (mod.style === 'fighter') {
+        // CMD-05 “雷鸟”流线单人高机动喷气机机头：微下倾锐利雷达罩 + 机背高透泪滴气泡座舱盖 + 空速管
+        const noseX = mx(0.09 * D);
+        const buildHullPath = () => {
+          ctx.beginPath();
+          ctx.moveTo(mx(-0.5 * D), yB - bleed);
+          ctx.lineTo(mx(-0.48 * D), yB + 0.34 * H);
+          ctx.quadraticCurveTo(mx(-0.34 * D), yB + 0.66 * H, noseX, yT);
+          ctx.bezierCurveTo(
+            mx(0.36 * D),
+            yB + 0.78 * H,
+            mx(0.5 * D),
+            yB + 0.38 * H,
+            mx(0.5 * D),
+            yB - bleed
+          );
+          ctx.closePath();
+        };
+
+        // 1. 先绘制机背上方隆起的泪滴形全视野气泡座舱盖 (-x 侧)
+        const canRearY = yB + 0.13 * H;
+        const canFrontY = yB + 0.61 * H;
+        const buildCanopyPath = () => {
+          ctx.beginPath();
+          ctx.moveTo(mx(-0.46 * D), canRearY);
+          ctx.bezierCurveTo(
+            mx(-0.68 * D),
+            yB + 0.24 * H,
+            mx(-0.66 * D),
+            yB + 0.48 * H,
+            mx(-0.31 * D),
+            canFrontY
+          );
+          ctx.lineTo(mx(-0.18 * D), yB + 0.45 * H);
+          ctx.lineTo(mx(-0.22 * D), canRearY + 0.04 * H);
+          ctx.closePath();
+        };
+
+        if (nightLit) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          const hg = ctx.createRadialGradient(mx(-0.42 * D), yB + 0.36 * H, 0.04, mx(-0.42 * D), yB + 0.36 * H, 0.85 * D);
+          hg.addColorStop(0, 'rgba(255, 213, 138, 0.48)');
+          hg.addColorStop(1, 'rgba(255, 213, 138, 0)');
+          ctx.fillStyle = hg;
+          ctx.beginPath();
+          ctx.arc(mx(-0.42 * D), yB + 0.36 * H, 0.85 * D, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        buildCanopyPath();
+        const glassGrad = ctx.createLinearGradient(mx(-0.66 * D), 0, mx(-0.18 * D), 0);
+        if (nightLit) {
+          glassGrad.addColorStop(0, '#FFE3A3');
+          glassGrad.addColorStop(1, '#D89B48');
+        } else {
+          glassGrad.addColorStop(0, '#274C73');
+          glassGrad.addColorStop(0.55, '#152A42');
+          glassGrad.addColorStop(1, '#0D1A2B');
+        }
+        ctx.fillStyle = glassGrad;
+        ctx.fill();
+
+        // 座舱内部弹射座椅靠背与试飞员头盔剪影 + 弧形天空反光高光带
+        ctx.save();
+        buildCanopyPath();
+        ctx.clip();
+        if (!nightLit && mediumAlpha > 0.1) {
+          // 弹射座椅倾斜头枕
+          ctx.fillStyle = '#242C38';
+          ctx.beginPath();
+          ctx.moveTo(mx(-0.22 * D), yB + 0.24 * H);
+          ctx.lineTo(mx(-0.51 * D), yB + 0.27 * H);
+          ctx.lineTo(mx(-0.47 * D), yB + 0.33 * H);
+          ctx.lineTo(mx(-0.2 * D), yB + 0.31 * H);
+          ctx.closePath();
+          ctx.fill();
+          // 试飞员白色头盔与金色护目镜
+          ctx.fillStyle = '#EAEEF4';
+          ctx.beginPath();
+          ctx.arc(mx(-0.41 * D), yB + 0.37 * H, 0.095 * D, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#D3A33A';
+          ctx.beginPath();
+          ctx.arc(mx(-0.43 * D), yB + 0.395 * H, 0.055 * D, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        // 玻璃背脊弧形高光
+        ctx.strokeStyle = nightLit ? 'rgba(255, 248, 220, 0.65)' : 'rgba(168, 216, 255, 0.55)';
+        ctx.lineWidth = Math.max(onePx * 1.8, 0.045 * D);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(mx(-0.48 * D), yB + 0.19 * H);
+        ctx.quadraticCurveTo(mx(-0.62 * D), yB + 0.37 * H, mx(-0.36 * D), yB + 0.56 * H);
+        ctx.stroke();
+
+        // 前风挡弧形金属隔框
+        ctx.strokeStyle = MATERIAL_PALETTES.thermalWhite.base;
+        ctx.lineWidth = Math.max(onePx * 1.8, 0.036 * D);
+        ctx.beginPath();
+        ctx.moveTo(mx(-0.24 * D), yB + 0.44 * H);
+        ctx.lineTo(mx(-0.56 * D), yB + 0.47 * H);
+        ctx.stroke();
+        ctx.restore();
+
+        buildCanopyPath();
+        ctx.strokeStyle = MATERIAL_PALETTES.aluminum.dark;
+        ctx.lineWidth = Math.max(onePx * 1.2, 0.024);
+        ctx.stroke();
+
+        // 2. 绘制流线主机头蒙皮（遮盖座舱盖下半根部，形成严丝合缝的座舱口框边缘）
+        buildHullPath();
+        const hullGrad = ctx.createLinearGradient(mx(-0.52 * D), 0, mx(0.52 * D), 0);
+        hullGrad.addColorStop(0, '#F7F9FC');
+        hullGrad.addColorStop(0.45, '#E7ECF2');
+        hullGrad.addColorStop(0.82, '#C7D0DC');
+        hullGrad.addColorStop(1, '#A6B2C2');
+        ctx.fillStyle = hullGrad;
+        ctx.fill();
+
+        ctx.save();
+        buildHullPath();
+        ctx.clip();
+        // 星途蓝超音速机身侧腰掠线
+        ctx.fillStyle = MATERIAL_PALETTES.brandBlue.base;
+        ctx.beginPath();
+        ctx.moveTo(mx(-0.18 * D), yB - bleed);
+        ctx.lineTo(mx(-0.1 * D), yB - bleed);
+        ctx.lineTo(mx(0.04 * D), yB + 0.75 * H);
+        ctx.lineTo(mx(-0.03 * D), yB + 0.75 * H);
+        ctx.closePath();
+        ctx.fill();
+
+        // 前端深炭灰透波雷达罩 (Radome Nose Cap)
+        ctx.fillStyle = MATERIAL_PALETTES.carbonBlack.base;
+        ctx.fillRect(-D, yB + 0.77 * H, D * 2, 0.26 * H);
+        ctx.strokeStyle = MATERIAL_PALETTES.aluminum.highlight;
+        ctx.lineWidth = Math.max(onePx * 1.2, 0.025);
+        ctx.beginPath();
+        ctx.moveTo(-D, yB + 0.77 * H);
+        ctx.lineTo(D, yB + 0.77 * H);
+        ctx.stroke();
+        ctx.restore();
+
+        buildHullPath();
+        ctx.strokeStyle = hexToRgba(MATERIAL_PALETTES.thermalWhite.dark, 0.72);
+        ctx.lineWidth = onePx * 1.1;
+        ctx.stroke();
+
+        // 3. 机鼻前端不锈钢空速管 (Pitot Probe)
+        ctx.strokeStyle = MATERIAL_PALETTES.stainless.highlight;
+        ctx.lineWidth = Math.max(onePx * 1.5, 0.028);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(noseX, yT - 0.02);
+        ctx.lineTo(noseX, yT + 0.26);
+        ctx.stroke();
+      } else if (mod.style === 'shuttle') {
+        // CMD-06 “苍鹰”双人航天飞机轨道器侧视机头：平坦黑瓦防热机腹 + RCC 钝圆黑鼻帽 + 机背阶梯双斜风挡 + RCS 姿态孔
+        const noseTipX = mx(0.16 * D);
+        const buildShuttlePath = () => {
+          ctx.beginPath();
+          // 后部机背脊线 -> 驾驶舱顶折点 -> 斜风挡面 -> 前机鼻肩部 -> 钝圆鼻头 -> 平直机腹
+          ctx.moveTo(mx(-0.5 * D), yB - bleed);
+          ctx.lineTo(mx(-0.49 * D), yB + 0.42 * H);
+          ctx.lineTo(mx(-0.21 * D), yB + 0.63 * H);
+          ctx.quadraticCurveTo(mx(-0.08 * D), yB + 0.92 * H, noseTipX, yT);
+          ctx.bezierCurveTo(
+            mx(0.46 * D),
+            yT - 0.03 * H,
+            mx(0.5 * D),
+            yB + 0.74 * H,
+            mx(0.5 * D),
+            yB - bleed
+          );
+          ctx.closePath();
+        };
+
+        buildShuttlePath();
+        const hullGrad = ctx.createLinearGradient(mx(-0.5 * D), 0, mx(0.5 * D), 0);
+        hullGrad.addColorStop(0, '#F8FAFC');
+        hullGrad.addColorStop(0.52, '#E6EBF1');
+        hullGrad.addColorStop(1, '#BFC9D6');
+        ctx.fillStyle = hullGrad;
+        ctx.fill();
+
+        // 黑色二氧化硅防热瓦机腹 + 碳-碳钝圆黑鼻帽（与后方 CRW-08 / TNK-10 / STR-07 机腹黑瓦线无缝对齐！）
+        ctx.save();
+        buildShuttlePath();
+        ctx.clip();
+
+        ctx.fillStyle = MATERIAL_PALETTES.heatTile.base;
+        ctx.beginPath();
+        ctx.moveTo(mx(0.28 * D), yB - bleed);
+        ctx.lineTo(mx(0.28 * D), yB + 0.68 * H);
+        ctx.quadraticCurveTo(mx(0.24 * D), yB + 0.8 * H, mx(-0.28 * D), yB + 0.82 * H);
+        ctx.lineTo(mx(-0.4 * D), yT + 0.2);
+        ctx.lineTo(mx(0.6 * D), yT + 0.2);
+        ctx.lineTo(mx(0.6 * D), yB - bleed);
+        ctx.closePath();
+        ctx.fill();
+
+        // 防热瓦砖缝细线与机背载荷舱过渡折线
+        if (mediumAlpha > 0.1) {
+          ctx.strokeStyle = `rgba(110, 122, 138, ${0.38 * mediumAlpha})`;
+          ctx.lineWidth = onePx;
+          ctx.beginPath();
+          for (let frac = 0.16; frac <= 0.74; frac += 0.14) {
+            const ty = yB + frac * H;
+            ctx.moveTo(mx(0.26 * D), ty);
+            ctx.lineTo(mx(0.52 * D), ty);
+          }
+          ctx.stroke();
+
+          // 前机鼻 3 枚黑色 RCS 姿态控制喷口圆孔
+          ctx.fillStyle = '#14181F';
+          for (const [rx, ry, rr] of [
+            [-0.02, 0.72, 0.028],
+            [0.05, 0.69, 0.028],
+            [0.12, 0.72, 0.024],
+          ]) {
+            ctx.beginPath();
+            ctx.arc(mx(rx * D), yB + ry * H, rr * D, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // 航天飞机侧视标志性两段式防热石英风挡（位于 -x 机背驾驶室前上侧）
+        const winColor = nightLit ? '#FFD58A' : '#142638';
+        ctx.fillStyle = winColor;
+        ctx.strokeStyle = MATERIAL_PALETTES.aluminum.dark;
+        ctx.lineWidth = Math.max(onePx * 1.2, 0.022);
+
+        // 前主斜风挡
+        ctx.beginPath();
+        ctx.moveTo(mx(-0.44 * D), yB + 0.43 * H);
+        ctx.lineTo(mx(-0.23 * D), yB + 0.59 * H);
+        ctx.lineTo(mx(-0.15 * D), yB + 0.52 * H);
+        ctx.lineTo(mx(-0.32 * D), yB + 0.42 * H);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // 驾驶员侧面梯形观察窗
+        ctx.beginPath();
+        ctx.moveTo(mx(-0.44 * D), yB + 0.25 * H);
+        ctx.lineTo(mx(-0.44 * D), yB + 0.39 * H);
+        ctx.lineTo(mx(-0.31 * D), yB + 0.39 * H);
+        ctx.lineTo(mx(-0.29 * D), yB + 0.26 * H);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        if (!nightLit && mediumAlpha > 0.1) {
+          ctx.strokeStyle = 'rgba(155, 205, 250, 0.48)';
+          ctx.lineWidth = Math.max(onePx * 1.4, 0.028 * D);
+          ctx.beginPath();
+          ctx.moveTo(mx(-0.39 * D), yB + 0.45 * H);
+          ctx.lineTo(mx(-0.24 * D), yB + 0.56 * H);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        buildShuttlePath();
+        ctx.strokeStyle = hexToRgba(MATERIAL_PALETTES.thermalWhite.dark, 0.75);
+        ctx.lineWidth = onePx * 1.1;
+        ctx.stroke();
+      } else {
+        // PRB-07 “猎隼”高机动隐身无人机侧视机头：棱边扁平背脊 + 背部卫通天线窗 + 机腹黑瓦与蓝宝石光电转塔视窗
+        const noseX = mx(0.08 * D);
+        const buildUavPath = () => {
+          ctx.beginPath();
+          ctx.moveTo(mx(-0.5 * D), yB - bleed);
+          ctx.lineTo(mx(-0.52 * D), yB + 0.3 * H);
+          ctx.quadraticCurveTo(mx(-0.38 * D), yB + 0.65 * H, noseX, yT);
+          ctx.quadraticCurveTo(mx(0.45 * D), yB + 0.68 * H, mx(0.5 * D), yB - bleed);
+          ctx.closePath();
+        };
+
+        buildUavPath();
+        const uavGrad = ctx.createLinearGradient(mx(-0.52 * D), 0, mx(0.5 * D), 0);
+        uavGrad.addColorStop(0, '#F4F7FA');
+        uavGrad.addColorStop(0.55, '#DCE3EC');
+        uavGrad.addColorStop(1, '#AEB9C8');
+        ctx.fillStyle = uavGrad;
+        ctx.fill();
+
+        ctx.save();
+        buildUavPath();
+        ctx.clip();
+        // 机腹黑色隐身吸波防热折边
+        ctx.fillStyle = MATERIAL_PALETTES.heatTile.base;
+        ctx.fillRect(Math.min(mx(0.24 * D), mx(0.55 * D)), yB - bleed, 0.32 * D, H + bleed * 2);
+
+        // 机背嵌入式深色卫通共形天线罩
+        ctx.fillStyle = '#1B2838';
+        ctx.beginPath();
+        ctx.moveTo(mx(-0.52 * D), yB + 0.22 * H);
+        ctx.lineTo(mx(-0.38 * D), yB + 0.52 * H);
+        ctx.lineTo(mx(-0.28 * D), yB + 0.44 * H);
+        ctx.lineTo(mx(-0.38 * D), yB + 0.18 * H);
+        ctx.closePath();
+        ctx.fill();
+
+        // 机腹前下方蓝宝石光电地形跟踪窗口
+        ctx.fillStyle = '#38C8FF';
+        ctx.beginPath();
+        ctx.moveTo(mx(0.26 * D), yB + 0.42 * H);
+        ctx.lineTo(mx(0.42 * D), yB + 0.56 * H);
+        ctx.lineTo(mx(0.45 * D), yB + 0.36 * H);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        buildUavPath();
+        ctx.strokeStyle = hexToRgba(MATERIAL_PALETTES.thermalWhite.dark, 0.72);
+        ctx.lineWidth = onePx * 1.1;
+        ctx.stroke();
+      }
+      ctx.restore();
+      break;
+    }
+
+    case 'sideWing': {
+      // 纯正 2D 正侧面水平机翼/鸭翼/升降副翼（固定 -x 朝上机背，+x 朝下机腹，+y 朝右机头前缘，-y 朝左机尾后缘）
+      const L = mod.chord;
+      const T = mod.thickness;
+      const yLead = L * 0.5;
+      const yTrail = -L * 0.5;
+
+      ctx.save();
+      if (mod.style === 'elevon') {
+        // AER-09 铰链升降副翼侧剖面：前端圆形铰链套筒 + 向后尖削的铝合金楔形舵面
+        const rHinge = T * 0.26;
+        ctx.fillStyle = MATERIAL_PALETTES.aluminum.base;
+        ctx.beginPath();
+        ctx.moveTo(0, yLead - rHinge);
+        ctx.arc(0, yLead - rHinge, rHinge, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.moveTo(-rHinge * 0.92, yLead - rHinge);
+        ctx.lineTo(rHinge * 0.95, yLead - rHinge);
+        ctx.lineTo(T * 0.12, yTrail);
+        ctx.lineTo(-T * 0.05, yTrail);
+        ctx.closePath();
+        const elvGrad = ctx.createLinearGradient(-rHinge, 0, rHinge, 0);
+        elvGrad.addColorStop(0, MATERIAL_PALETTES.aluminum.highlight);
+        elvGrad.addColorStop(0.6, MATERIAL_PALETTES.aluminum.base);
+        elvGrad.addColorStop(1, MATERIAL_PALETTES.aluminum.shadow);
+        ctx.fillStyle = elvGrad;
+        ctx.fill();
+        ctx.strokeStyle = hexToRgba(MATERIAL_PALETTES.aluminum.dark, 0.75);
+        ctx.lineWidth = onePx;
+        ctx.stroke();
+      } else {
+        // 1. 近景微下反透视机翼平面（清晰区分平直翼、大三角翼、42°后掠翼与全动鸭翼，绝不向机背机腹竖起大板）
+        let wingPoly: [number, number][];
+        if (mod.style === 'delta') {
+          wingPoly = [
+            [-T * 0.16, yLead * 0.96],
+            [T * 0.46, yTrail * 0.86],
+            [T * 0.46, yTrail * 0.98],
+            [-T * 0.12, yTrail * 0.98],
+          ];
+        } else if (mod.style === 'swept') {
+          wingPoly = [
+            [-T * 0.16, yLead * 0.96],
+            [T * 0.44, -L * 0.18],
+            [T * 0.44, yTrail * 0.98],
+            [-T * 0.12, -L * 0.08],
+          ];
+        } else if (mod.style === 'canard') {
+          wingPoly = [
+            [-T * 0.14, yLead * 0.92],
+            [T * 0.42, yTrail * 0.72],
+            [T * 0.42, yTrail * 0.96],
+            [-T * 0.1, yTrail * 0.92],
+          ];
+        } else {
+          // plank 平直翼
+          wingPoly = [
+            [-T * 0.16, yLead * 0.95],
+            [T * 0.4, yLead * 0.82],
+            [T * 0.4, yTrail * 0.94],
+            [-T * 0.12, yTrail * 0.96],
+          ];
+        }
+
+        ctx.beginPath();
+        wingPoly.forEach(([px, py], idx) => (idx === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
+        ctx.closePath();
+        const planGrad = ctx.createLinearGradient(-T * 0.2, 0, T * 0.48, 0);
+        planGrad.addColorStop(0, '#F5F8FC');
+        planGrad.addColorStop(0.55, '#DCE3EE');
+        planGrad.addColorStop(1, '#B4C0D0');
+        ctx.fillStyle = planGrad;
+        ctx.fill();
+
+        ctx.save();
+        ctx.clip();
+        // 前缘碳-碳黑色防热瓦护条
+        ctx.strokeStyle = MATERIAL_PALETTES.heatTile.base;
+        ctx.lineWidth = Math.max(onePx * 2.4, T * 0.16);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(wingPoly[0][0], wingPoly[0][1]);
+        ctx.lineTo(wingPoly[1][0], wingPoly[1][1]);
+        ctx.stroke();
+
+        // 星途蓝机翼战术涂装斜带（三角翼与后掠翼）
+        if (mod.style === 'delta' || mod.style === 'swept') {
+          ctx.strokeStyle = MATERIAL_PALETTES.brandBlue.base;
+          ctx.lineWidth = Math.max(onePx * 1.8, T * 0.1);
+          ctx.beginPath();
+          ctx.moveTo(-T * 0.05, yLead * 0.45);
+          ctx.lineTo(T * 0.38, yTrail * 0.78);
+          ctx.stroke();
+        }
+
+        // 后缘银灰控制副翼铰链色块
+        ctx.fillStyle = MATERIAL_PALETTES.aluminum.shadow;
+        ctx.beginPath();
+        ctx.moveTo(wingPoly[3][0], wingPoly[3][1]);
+        ctx.lineTo(wingPoly[2][0], wingPoly[2][1]);
+        ctx.lineTo(wingPoly[2][0], wingPoly[2][1] + L * 0.11);
+        ctx.lineTo(wingPoly[3][0], wingPoly[3][1] + L * 0.13);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        ctx.beginPath();
+        wingPoly.forEach(([px, py], idx) => (idx === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
+        ctx.closePath();
+        ctx.strokeStyle = hexToRgba(MATERIAL_PALETTES.thermalWhite.dark, 0.72);
+        ctx.lineWidth = onePx;
+        ctx.stroke();
+
+        // 2. 紧贴机身的立体超临界水滴翼根整流包皮 (Airfoil Root Fairing)
+        const afTop = -T * 0.24;
+        const afBot = T * 0.14;
+        ctx.beginPath();
+        ctx.moveTo(afBot * 0.4, yLead);
+        // 上表面高升力拱弧 (-x 方向)
+        ctx.bezierCurveTo(afTop * 1.15, yLead * 0.85, afTop * 0.95, 0, -T * 0.04, yTrail);
+        // 下表面平顺流线 (+x 方向)
+        ctx.bezierCurveTo(afBot * 0.75, -L * 0.12, afBot * 1.05, yLead * 0.75, afBot * 0.4, yLead);
+        ctx.closePath();
+        const rootGrad = ctx.createLinearGradient(afTop, 0, afBot, 0);
+        rootGrad.addColorStop(0, '#FFFFFF');
+        rootGrad.addColorStop(0.55, '#E4EAF2');
+        rootGrad.addColorStop(1, '#BAC5D4');
+        ctx.fillStyle = rootGrad;
+        ctx.fill();
+        ctx.strokeStyle = hexToRgba(MATERIAL_PALETTES.aluminum.dark, 0.62);
+        ctx.lineWidth = onePx;
+        ctx.stroke();
+
+        // 翼根前缘黑瓦鼻帽
+        ctx.fillStyle = MATERIAL_PALETTES.heatTile.base;
+        ctx.beginPath();
+        ctx.arc(0, yLead - T * 0.1, T * 0.11, 0, Math.PI, true);
+        ctx.fill();
+
+        // 3. 翼尖向机背 (-x) 优雅上翘的融合式翼尖小翼立片 (Blended Winglet) 或鸭翼钛合金枢轴圆盘
+        if (mod.style === 'swept' || mod.style === 'delta') {
+          const tipX = wingPoly[1][0];
+          const tipLeadY = wingPoly[1][1];
+          const tipTrailY = wingPoly[2][1];
+          const wletH = mod.style === 'swept' ? T * 0.56 : T * 0.4;
+          ctx.beginPath();
+          ctx.moveTo(tipX, tipLeadY);
+          ctx.lineTo(tipX - wletH, tipTrailY + (tipLeadY - tipTrailY) * 0.35);
+          ctx.lineTo(tipX - wletH, tipTrailY - 0.04);
+          ctx.lineTo(tipX, tipTrailY);
+          ctx.closePath();
+          ctx.fillStyle = MATERIAL_PALETTES.brandBlue.base;
+          ctx.fill();
+          ctx.strokeStyle = hexToRgba(MATERIAL_PALETTES.thermalWhite.dark, 0.7);
+          ctx.lineWidth = onePx;
+          ctx.stroke();
+        } else if (mod.style === 'canard') {
+          // 全动鸭翼中央钛合金旋转扭力轴圆盘
+          ctx.fillStyle = MATERIAL_PALETTES.titaniumGrid.base;
+          ctx.beginPath();
+          ctx.arc(-T * 0.04, L * 0.04, T * 0.13, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = MATERIAL_PALETTES.aluminum.highlight;
+          ctx.lineWidth = onePx;
+          ctx.stroke();
+        }
+      }
       ctx.restore();
       break;
     }
@@ -2079,18 +2706,52 @@ function drawLimb(
 /** 离屏缩略图缓存 (dataURL)，用于零件库网格与科技树极速高清展示 */
 const thumbnailCache = new Map<string, string>();
 
+/** 航空专属零件集合：在零件库缩略图中统一采用 +90° 横置正侧面视角展示（机头朝右、机背垂尾朝上、起落架朝下展开） */
+const SIDE_PROFILE_THUMB_IDS = new Set([
+  'CMD-05',
+  'CMD-06',
+  'PRB-07',
+  'CRW-08',
+  'TNK-10',
+  'TNK-11',
+  'STR-07',
+  'AIR-01',
+  'AIR-02',
+  'AIR-03',
+  'AIR-04',
+  'AIR-06',
+  'AIR-07',
+  'AIR-08',
+  'AIR-09',
+  'AIR-10',
+  'AER-05',
+  'AER-06',
+  'AER-07',
+  'AER-08',
+  'AER-09',
+  'AER-10',
+  'LND-10',
+  'LND-11',
+  'LND-13',
+]);
+
 export function getPartThumbnailDataUrl(
   def: PartDefinition,
   variantOverride?: PartVariantConfig,
   sizePx = 140
 ): string {
   const baseV = variantOverride ?? def.defaultVariant;
-  // 07 文档 3.8 节：可变燃料箱按 2m 长度显示；可展开零件按收起状态显示
+  // 07 文档 3.8 节：可变燃料箱按 2m 长度显示；航空起落架在缩略图中展示展开侧视姿态以便辨识机轮
+  const isSideAircraftThumb = SIDE_PROFILE_THUMB_IDS.has(def.id);
+  const isAircraftGear = def.id === 'LND-10' || def.id === 'LND-11' || def.id === 'LND-13';
   const thumbVariant: PartVariantConfig = {
     ...baseV,
-    length: def.adjustableLength ? Math.min(2.0, Math.max(def.adjustableLength.min, 2.0)) : baseV.length,
+    length:
+      def.adjustableLength && def.family === 'TNK'
+        ? Math.min(2.2, Math.max(def.adjustableLength.min, 2.2))
+        : baseV.length,
   };
-  const cacheKey = `${def.id}:${thumbVariant.tier}:${thumbVariant.topTier ?? ''}:${thumbVariant.bottomTier ?? ''}:${thumbVariant.skin ?? ''}:${sizePx}`;
+  const cacheKey = `v4:${def.id}:${thumbVariant.tier}:${thumbVariant.topTier ?? ''}:${thumbVariant.bottomTier ?? ''}:${thumbVariant.skin ?? ''}:${sizePx}`;
   const hit = thumbnailCache.get(cacheKey);
   if (hit) return hit;
 
@@ -2102,15 +2763,20 @@ export function getPartThumbnailDataUrl(
   if (!ctx) return '';
 
   const geo = def.resolve(thumbVariant);
-  const maxDim = Math.max(0.4, geo.width, geo.height);
+  const effectiveSpan = isAircraftGear ? Math.max(geo.width + geo.height * 0.85, geo.height * 1.25) : Math.max(geo.width, geo.height);
+  const maxDim = Math.max(0.45, effectiveSpan);
   const pxPerMeter = (sizePx * 0.76) / maxDim;
 
   ctx.clearRect(0, 0, sizePx, sizePx);
   ctx.save();
-  ctx.translate(sizePx / 2, sizePx / 2);
+  ctx.translate(sizePx / 2, sizePx / 2 + (isAircraftGear ? -sizePx * 0.16 : 0));
+  if (isSideAircraftThumb) {
+    ctx.rotate(Math.PI / 2);
+  }
   ctx.scale(pxPerMeter, pxPerMeter);
   renderResolvedPart(ctx, def, thumbVariant, geo, pxPerMeter, {
-    deployProgress: 0,
+    mirrored: def.id === 'AER-10',
+    deployProgress: isAircraftGear ? 1 : 0,
     fairingAlpha: 0.85,
     batteryRatio: 1,
     timeSec: 0.25,

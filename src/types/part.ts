@@ -272,6 +272,21 @@ export type DrawModule =
       y: number;
       radius: number;
       lightRole: 'probeStatus' | 'reactionWheel' | 'battery' | 'navLight' | 'rtgGlow' | 'science';
+    }
+  | {
+      kind: 'sideCockpit';
+      yBottom: number;
+      yTop: number;
+      baseWidth: number;
+      style: 'fighter' | 'shuttle' | 'uav';
+      material: MaterialId;
+    }
+  | {
+      kind: 'sideWing';
+      chord: number;
+      thickness: number;
+      style: 'plank' | 'delta' | 'swept' | 'canard' | 'elevon';
+      material: MaterialId;
     };
 
 export interface PartVariantConfig {

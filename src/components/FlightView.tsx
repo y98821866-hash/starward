@@ -802,7 +802,7 @@ export const FlightView: React.FC = () => {
             baseVx: vessel?.vx ?? 0,
             baseVy: vessel?.vy ?? 0,
             partSizeM: 2.2,
-            partColors: ['#E6E9ED', '#B7BFC8', '#D67229'],
+            partColors: ['#f2f2f2', '#d7d7d7', '#b3b3b3'],
             inVacuum: exp.inVacuum,
           });
           screenShakeRef.current = Math.min(1.2, screenShakeRef.current + 0.75);
@@ -1454,7 +1454,7 @@ export const FlightView: React.FC = () => {
 
             if (sky.sunsetWarmAlpha > 0.02) {
               const warmG = ctx.createLinearGradient(0, h * 0.35, 0, h);
-              warmG.addColorStop(0, 'rgba(255, 130, 65, 0)');
+              warmG.addColorStop(0, 'rgba(196, 196, 196, 0)');
               warmG.addColorStop(1, `rgba(255, 138, 72, ${sky.sunsetWarmAlpha * 0.55})`);
               ctx.fillStyle = warmG;
               ctx.fillRect(0, h * 0.35, w, h * 0.65);
@@ -1599,10 +1599,18 @@ export const FlightView: React.FC = () => {
                 }
               }
 
-              // 绘制飞船每一个零件
+              // 绘制飞船每一个零件（机身主体在下，表面侧贴水平机翼/太阳能贴片居中，整流罩在最上层）
               let maxW = 1.5;
               let maxLen = 3.0;
-              for (const p of v.parts) {
+              const sortedVesselParts = [...v.parts].sort((a, b) => {
+                const aFair = PART_CATALOG[a.partId]?.capabilities.isFairing ? 1 : 0;
+                const bFair = PART_CATALOG[b.partId]?.capabilities.isFairing ? 1 : 0;
+                if (aFair !== bFair) return aFair - bFair;
+                const aOver = PART_CATALOG[a.partId]?.isSurfaceOverlay ? 1 : 0;
+                const bOver = PART_CATALOG[b.partId]?.isSurfaceOverlay ? 1 : 0;
+                return aOver - bOver;
+              });
+              for (const p of sortedVesselParts) {
                 if (p.fairingJettisoned && PART_CATALOG[p.partId]?.capabilities.isFairing) {
                   continue;
                 }
@@ -1642,7 +1650,7 @@ export const FlightView: React.FC = () => {
 
                 // 进入行星本影或夜面时为船体蒙上一层通透冷蓝夜色暗影
                 if (isNightShadow && !v.lightsEnabled) {
-                  ctx.fillStyle = 'rgba(6, 12, 28, 0.22)';
+                  ctx.fillStyle = 'rgba(4, 4, 4, 0.22)';
                   ctx.fillRect(-geo.width * 0.5, -geo.height * 0.5, geo.width, geo.height);
                 }
 
@@ -1651,7 +1659,7 @@ export const FlightView: React.FC = () => {
                 if (tRatio > 0.58) {
                   const barW = 40 / pxPerMeter;
                   const barH = 5 / pxPerMeter;
-                  ctx.fillStyle = 'rgba(10, 14, 24, 0.85)';
+                  ctx.fillStyle = 'rgba(4, 4, 4, 0.85)';
                   ctx.fillRect(-barW / 2, -geo.height / 2 - barH * 2, barW, barH);
                   ctx.fillStyle = tRatio > 0.85 ? UI_COLORS.danger : UI_COLORS.warning;
                   ctx.fillRect(
@@ -1681,7 +1689,7 @@ export const FlightView: React.FC = () => {
                 const x2 = tp.localX;
                 const y2 = -tp.localY;
                 ctx.save();
-                ctx.strokeStyle = isFuelDuct ? '#E5A93B' : '#9AA4B2';
+                ctx.strokeStyle = isFuelDuct ? '#cdcdcd' : '#c5c5c5';
                 ctx.lineWidth = Math.max(0.06, 2.2 / pxPerMeter);
                 ctx.lineCap = 'round';
                 ctx.beginPath();
@@ -1695,7 +1703,7 @@ export const FlightView: React.FC = () => {
                   const ar = Math.max(0.11, 3.5 / pxPerMeter);
                   ctx.translate(mx, my);
                   ctx.rotate(ang);
-                  ctx.fillStyle = '#FFE08A';
+                  ctx.fillStyle = '#ececec';
                   ctx.beginPath();
                   ctx.moveTo(ar, 0);
                   ctx.lineTo(-ar * 0.7, -ar * 0.65);
@@ -2178,7 +2186,7 @@ export const FlightView: React.FC = () => {
         width: '100%',
         height: '100%',
         overflow: 'hidden',
-        backgroundColor: '#03050C',
+        backgroundColor: '#020202',
         userSelect: 'none',
       }}
     >
@@ -2230,9 +2238,9 @@ export const FlightView: React.FC = () => {
               transform: 'translateX(-50%)',
               padding: '8px 18px',
               borderRadius: 999,
-              backgroundColor: 'rgba(140, 18, 28, 0.9)',
+              backgroundColor: 'rgba(17, 17, 17, 0.9)',
               border: `1px solid ${UI_COLORS.danger}`,
-              color: '#FFFFFF',
+              color: '#ffffff',
               fontSize: 13,
               fontWeight: 700,
               zIndex: 59,
@@ -2293,7 +2301,7 @@ export const FlightView: React.FC = () => {
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'center',
-              background: 'rgba(9, 15, 26, 0.65)',
+              background: 'rgba(4, 4, 4, 0.65)',
               border: `1px solid ${UI_COLORS.border}`,
               borderRadius: 8,
               padding: '4px 8px',
@@ -2326,7 +2334,7 @@ export const FlightView: React.FC = () => {
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'center',
-              background: 'rgba(9, 15, 26, 0.65)',
+              background: 'rgba(4, 4, 4, 0.65)',
               border: `1px solid ${UI_COLORS.border}`,
               borderRadius: 8,
               padding: '4px 8px',
@@ -2437,8 +2445,8 @@ export const FlightView: React.FC = () => {
                   padding: '0 4px',
                   borderRadius: 8,
                   border: `1px solid ${act ? UI_COLORS.accentBlue : UI_COLORS.border}`,
-                  backgroundColor: act ? 'rgba(61,165,255,0.24)' : 'rgba(9,15,26,0.55)',
-                  color: act ? '#FFFFFF' : UI_COLORS.textSecondary,
+                  backgroundColor: act ? 'rgba(185, 185, 185, 0.24)' : 'rgba(4, 4, 4, 0.55)',
+                  color: act ? '#ffffff' : UI_COLORS.textSecondary,
                   fontSize: 11,
                   fontWeight: 700,
                   cursor: 'pointer',
@@ -3075,7 +3083,7 @@ export const FlightView: React.FC = () => {
                           minHeight: 44,
                           borderRadius: 10,
                           border: `1px solid ${active ? UI_COLORS.accentBlue : UI_COLORS.border}`,
-                          backgroundColor: active ? 'rgba(61,165,255,0.24)' : 'rgba(9,15,26,0.7)',
+                          backgroundColor: active ? 'rgba(185, 185, 185, 0.24)' : 'rgba(4, 4, 4, 0.7)',
                           display: 'inline-flex',
                           alignItems: 'center',
                           justifyContent: 'center',
@@ -3244,13 +3252,13 @@ export const FlightView: React.FC = () => {
                   </clipPath>
                 </defs>
                 <g clipPath="url(#navClip)">
-                  <rect x="0" y="0" width="88" height="44" fill="#1F5E9C" />
-                  <rect x="0" y="44" width="88" height="44" fill="#6E4726" />
-                  <line x1="28" y1="29" x2="60" y2="29" stroke="rgba(255,255,255,0.28)" strokeWidth="1" />
-                  <line x1="33" y1="17" x2="55" y2="17" stroke="rgba(255,255,255,0.22)" strokeWidth="1" />
-                  <line x1="28" y1="59" x2="60" y2="59" stroke="rgba(255,255,255,0.22)" strokeWidth="1" />
-                  <line x1="0" y1="44" x2="88" y2="44" stroke="#FFFFFF" strokeWidth="1.5" />
-                  <line x1="44" y1="6" x2="44" y2="82" stroke="rgba(255,255,255,0.16)" strokeWidth="1" strokeDasharray="2 3" />
+                  <rect x="0" y="0" width="88" height="44" fill="#888888" />
+                  <rect x="0" y="44" width="88" height="44" fill="#858585" />
+                  <line x1="28" y1="29" x2="60" y2="29" stroke="rgba(255, 255, 255, 0.28)" strokeWidth="1" />
+                  <line x1="33" y1="17" x2="55" y2="17" stroke="rgba(255, 255, 255, 0.22)" strokeWidth="1" />
+                  <line x1="28" y1="59" x2="60" y2="59" stroke="rgba(255, 255, 255, 0.22)" strokeWidth="1" />
+                  <line x1="0" y1="44" x2="88" y2="44" stroke="#ffffff" strokeWidth="1.5" />
+                  <line x1="44" y1="6" x2="44" y2="82" stroke="rgba(255, 255, 255, 0.16)" strokeWidth="1" strokeDasharray="2 3" />
                 </g>
                 <circle cx="44" cy="44" r="38" fill="none" stroke={UI_COLORS.border} strokeWidth="2.5" />
                 {/* 顺行速度标记 */}
@@ -3261,8 +3269,8 @@ export const FlightView: React.FC = () => {
                   </g>
                 )}
                 {/* 船头指向线 */}
-                <line x1="44" y1="44" x2={noseX} y2={noseY} stroke="#FFFFFF" strokeWidth="2.6" strokeLinecap="round" />
-                <circle cx={noseX} cy={noseY} r="2.2" fill="#FFFFFF" />
+                <line x1="44" y1="44" x2={noseX} y2={noseY} stroke="#ffffff" strokeWidth="2.6" strokeLinecap="round" />
+                <circle cx={noseX} cy={noseY} r="2.2" fill="#ffffff" />
                 <circle cx="44" cy="44" r="3" fill={UI_COLORS.warning} />
               </svg>
             );
@@ -3289,8 +3297,8 @@ export const FlightView: React.FC = () => {
                 borderRadius: 11,
                 border: `1px solid ${activeVessel.sasMode !== 'off' ? UI_COLORS.accentBlue : UI_COLORS.border}`,
                 backgroundColor:
-                  activeVessel.sasMode !== 'off' ? 'rgba(61,165,255,0.26)' : 'rgba(9,15,26,0.65)',
-                color: activeVessel.sasMode !== 'off' ? '#FFFFFF' : UI_COLORS.textSecondary,
+                  activeVessel.sasMode !== 'off' ? 'rgba(185, 185, 185, 0.26)' : 'rgba(4, 4, 4, 0.65)',
+                color: activeVessel.sasMode !== 'off' ? '#ffffff' : UI_COLORS.textSecondary,
                 fontWeight: 700,
                 fontSize: 11.5,
                 cursor: 'pointer',
@@ -3313,8 +3321,8 @@ export const FlightView: React.FC = () => {
                 borderRadius: 11,
                 border: `1px solid ${activeVessel.rcsEnabled ? UI_COLORS.success : UI_COLORS.border}`,
                 backgroundColor: activeVessel.rcsEnabled
-                  ? 'rgba(76,216,132,0.22)'
-                  : 'rgba(9,15,26,0.65)',
+                  ? 'rgba(199, 199, 199, 0.22)'
+                  : 'rgba(4, 4, 4, 0.65)',
                 color: activeVessel.rcsEnabled ? UI_COLORS.success : UI_COLORS.textSecondary,
                 fontWeight: 700,
                 fontSize: 11.5,
@@ -3342,8 +3350,8 @@ export const FlightView: React.FC = () => {
                 borderRadius: 11,
                 border: `1px solid ${activeVessel.gearDeployed ? UI_COLORS.warning : UI_COLORS.border}`,
                 backgroundColor: activeVessel.gearDeployed
-                  ? 'rgba(245,180,72,0.22)'
-                  : 'rgba(9,15,26,0.65)',
+                  ? 'rgba(214, 214, 214, 0.22)'
+                  : 'rgba(4, 4, 4, 0.65)',
                 color: activeVessel.gearDeployed ? UI_COLORS.warning : UI_COLORS.textSecondary,
                 fontWeight: 700,
                 fontSize: 11,
@@ -3364,11 +3372,11 @@ export const FlightView: React.FC = () => {
                 minWidth: 46,
                 minHeight: 48,
                 borderRadius: 11,
-                border: `1px solid ${activeVessel.lightsEnabled ? '#FFE494' : UI_COLORS.border}`,
+                border: `1px solid ${activeVessel.lightsEnabled ? '#eeeeee' : UI_COLORS.border}`,
                 backgroundColor: activeVessel.lightsEnabled
-                  ? 'rgba(255,228,148,0.2)'
-                  : 'rgba(9,15,26,0.65)',
-                color: activeVessel.lightsEnabled ? '#FFE494' : UI_COLORS.textSecondary,
+                  ? 'rgba(238, 238, 238, 0.2)'
+                  : 'rgba(4, 4, 4, 0.65)',
+                color: activeVessel.lightsEnabled ? '#eeeeee' : UI_COLORS.textSecondary,
                 fontWeight: 700,
                 fontSize: 11,
                 cursor: 'pointer',
@@ -3397,9 +3405,9 @@ export const FlightView: React.FC = () => {
                 borderRadius: 11,
                 border: `1px solid ${activeVessel.brakesEnabled ? UI_COLORS.danger : UI_COLORS.border}`,
                 backgroundColor: activeVessel.brakesEnabled
-                  ? 'rgba(255,90,95,0.24)'
-                  : 'rgba(9,15,26,0.65)',
-                color: activeVessel.brakesEnabled ? '#FF9A9E' : UI_COLORS.textSecondary,
+                  ? 'rgba(182, 182, 182, 0.24)'
+                  : 'rgba(4, 4, 4, 0.65)',
+                color: activeVessel.brakesEnabled ? '#d4d4d4' : UI_COLORS.textSecondary,
                 fontWeight: 700,
                 fontSize: 11,
                 cursor: 'pointer',
@@ -3422,7 +3430,7 @@ export const FlightView: React.FC = () => {
                 borderRadius: 11,
                 border: `1px solid ${cameraMode === 'surfaceUp' ? UI_COLORS.scienceBlue : UI_COLORS.border}`,
                 backgroundColor:
-                  cameraMode === 'surfaceUp' ? 'rgba(87,227,213,0.18)' : 'rgba(9,15,26,0.65)',
+                  cameraMode === 'surfaceUp' ? 'rgba(211, 211, 211, 0.18)' : 'rgba(4, 4, 4, 0.65)',
                 color: cameraMode === 'surfaceUp' ? UI_COLORS.scienceBlue : UI_COLORS.textSecondary,
                 fontWeight: 700,
                 fontSize: 11,
@@ -3480,8 +3488,8 @@ export const FlightView: React.FC = () => {
                 minHeight: 44,
                 borderRadius: 9,
                 border: `1px solid ${UI_COLORS.border}`,
-                backgroundColor: 'rgba(61,165,255,0.18)',
-                color: '#FFFFFF',
+                backgroundColor: 'rgba(185, 185, 185, 0.18)',
+                color: '#ffffff',
                 fontSize: 11,
                 fontWeight: 700,
                 cursor: 'pointer',
@@ -3516,7 +3524,7 @@ export const FlightView: React.FC = () => {
                 width: 44,
                 height: 144,
                 borderRadius: 10,
-                backgroundColor: 'rgba(8, 13, 24, 0.88)',
+                backgroundColor: 'rgba(4, 4, 4, 0.88)',
                 border: `1px solid ${UI_COLORS.border}`,
                 overflow: 'hidden',
                 cursor: 'ns-resize',
@@ -3532,7 +3540,7 @@ export const FlightView: React.FC = () => {
                     right: 6,
                     bottom: `${pct}%`,
                     height: 1,
-                    backgroundColor: 'rgba(180, 200, 228, 0.18)',
+                    backgroundColor: 'rgba(220, 220, 220, 0.18)',
                     pointerEvents: 'none',
                   }}
                 />
@@ -3544,7 +3552,7 @@ export const FlightView: React.FC = () => {
                   right: 0,
                   bottom: 0,
                   height: `${activeVessel.throttle * 100}%`,
-                  background: 'linear-gradient(180deg, #FF944D 0%, #3DA5FF 100%)',
+                  background: 'linear-gradient(180deg, #cccccc 0%, #b9b9b9 100%)',
                 }}
               />
               {/* 实体防滑推柄指示线 */}
@@ -3556,8 +3564,8 @@ export const FlightView: React.FC = () => {
                   bottom: `calc(${activeVessel.throttle * 100}% - 4px)`,
                   height: 8,
                   borderRadius: 4,
-                  backgroundColor: '#E6EDF7',
-                  boxShadow: '0 1px 4px rgba(0,0,0,0.65)',
+                  backgroundColor: '#f4f4f4',
+                  boxShadow: '0 1px 4px rgba(0, 0, 0, 0.65)',
                   pointerEvents: 'none',
                 }}
               />
@@ -3571,8 +3579,8 @@ export const FlightView: React.FC = () => {
                   justifyContent: 'center',
                   fontSize: 11,
                   fontWeight: 700,
-                  color: '#FFFFFF',
-                  textShadow: '0 1px 4px #000',
+                  color: '#ffffff',
+                  textShadow: '0 1px 4px #000000',
                   pointerEvents: 'none',
                 }}
               >
@@ -3593,7 +3601,7 @@ export const FlightView: React.FC = () => {
                 minHeight: 44,
                 borderRadius: 9,
                 border: `1px solid ${UI_COLORS.border}`,
-                backgroundColor: 'rgba(255,90,95,0.16)',
+                backgroundColor: 'rgba(182, 182, 182, 0.16)',
                 color: UI_COLORS.danger,
                 fontSize: 11,
                 fontWeight: 700,
@@ -3629,15 +3637,15 @@ export const FlightView: React.FC = () => {
               minHeight: 86,
               borderRadius: 20,
               border: `2px solid ${UI_COLORS.warning}`,
-              background: 'linear-gradient(180deg, rgba(245,165,60,0.32) 0%, rgba(190,95,25,0.42) 100%)',
-              color: '#FFFFFF',
+              background: 'linear-gradient(180deg, rgba(207, 207, 207, 0.32) 0%, rgba(164, 164, 164, 0.42) 100%)',
+              color: '#ffffff',
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
               justifyContent: 'center',
               gap: 3,
               cursor: 'pointer',
-              boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+              boxShadow: '0 8px 24px rgba(0, 0, 0, 0.45)',
               touchAction: 'manipulation',
             }}
           >
@@ -3771,7 +3779,7 @@ export const FlightView: React.FC = () => {
             style={{
               padding: '12px 14px',
               borderRadius: 11,
-              backgroundColor: 'rgba(255, 90, 95, 0.12)',
+              backgroundColor: 'rgba(182, 182, 182, 0.12)',
               border: `1px solid ${UI_COLORS.danger}66`,
               fontSize: 13.5,
               color: UI_COLORS.textPrimary,
@@ -3937,7 +3945,7 @@ export const FlightView: React.FC = () => {
                     minHeight: 44,
                     borderRadius: 999,
                     border: `1px solid ${act ? b.themeColor : UI_COLORS.border}`,
-                    backgroundColor: act ? `${b.themeColor}33` : 'rgba(13,22,38,0.75)',
+                    backgroundColor: act ? `${b.themeColor}33` : 'rgba(6, 6, 6, 0.75)',
                     color: UI_COLORS.textPrimary,
                     fontSize: 12.5,
                     fontWeight: act ? 700 : 500,
@@ -4096,7 +4104,7 @@ export const FlightView: React.FC = () => {
                         textAlign: 'left',
                         padding: '8px 12px',
                         minHeight: 52,
-                        borderColor: 'rgba(87,227,213,0.45)',
+                        borderColor: 'rgba(211, 211, 211, 0.45)',
                       }}
                       onClick={() => {
                         titleCtrlRef.current.reset();

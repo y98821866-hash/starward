@@ -35,8 +35,8 @@ export const StarwardLogo: React.FC<{
       >
         <defs>
           <linearGradient id="swTrail" x1="8" y1="36" x2="38" y2="12" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#3DA5FF" stopOpacity="0" />
-            <stop offset="100%" stopColor="#3DA5FF" stopOpacity="0.95" />
+            <stop offset="0%" stopColor="#b9b9b9" stopOpacity="0" />
+            <stop offset="100%" stopColor="#b9b9b9" stopOpacity="0.95" />
           </linearGradient>
         </defs>
         {/* 基础轨道圆环 */}
@@ -44,7 +44,7 @@ export const StarwardLogo: React.FC<{
           cx="24"
           cy="24"
           r="19"
-          stroke="#3DA5FF"
+          stroke="#b9b9b9"
           strokeOpacity="0.32"
           strokeWidth="2.5"
         />
@@ -60,7 +60,7 @@ export const StarwardLogo: React.FC<{
           <g transform="translate(37.4, 10.6) rotate(45)">
             <path
               d="M 0 -7 L 4.5 5.5 L 0 3.2 L -4.5 5.5 Z"
-              fill="#FFFFFF"
+              fill="#ffffff"
             />
           </g>
         </g>
@@ -74,7 +74,7 @@ export const StarwardLogo: React.FC<{
               fontWeight: 700,
               fontSize: largeTitle ? 64 : 26,
               letterSpacing: '0.08em',
-              color: '#FFFFFF',
+              color: '#ffffff',
             }}
           >
             星途
@@ -106,7 +106,7 @@ export const PartCategoryIcon: React.FC<{ category: PartUiCategory } & IconProps
   active = false,
 }) => {
   const fill = active ? color : 'none';
-  const fillSoft = active ? 'rgba(61,165,255,0.25)' : 'none';
+  const fillSoft = active ? 'rgba(185, 185, 185, 0.25)' : 'none';
   const sw = 1.75;
 
   const renderPaths = () => {
@@ -257,15 +257,15 @@ export const ResourceIcon: React.FC<{ type: ResourceType; size?: number; color?:
   const c =
     color ??
     {
-      liquidFuel: '#F2A541',
-      oxidizer: '#6FB8FF',
-      monoprop: '#F2E14C',
-      electric: '#7CF27C',
-      xenon: '#57E3D5',
-      solidFuel: '#D9D2C2',
-      ore: '#B08A6A',
-      intakeAir: '#C9E6FF',
-      ablator: '#8A6D53',
+      liquidFuel: '#cfcfcf',
+      oxidizer: '#cbcbcb',
+      monoprop: '#e6e6e6',
+      electric: '#d9d9d9',
+      xenon: '#d3d3d3',
+      solidFuel: '#e4e4e4',
+      ore: '#bababa',
+      intakeAir: '#ededed',
+      ablator: '#a3a3a3',
     }[type];
 
   return (
@@ -350,15 +350,15 @@ export const AgencyLogo: React.FC<{ agencyId: string; size?: number; color?: str
   color,
 }) => {
   const defaultColors: Record<string, string> = {
-    starward: '#3DA5FF',
-    dome_elec: '#57E3D5',
-    redflame: '#FF7A4D',
-    farview: '#B98CFF',
-    galaxy_tour: '#E8C66A',
-    bedrock: '#B08A6A',
-    northstar: '#FF5A5F',
+    starward: '#b9b9b9',
+    dome_elec: '#d3d3d3',
+    redflame: '#c1c1c1',
+    farview: '#c8c8c8',
+    galaxy_tour: '#dcdcdc',
+    bedrock: '#bababa',
+    northstar: '#b6b6b6',
   };
-  const c = color ?? defaultColors[agencyId] ?? '#3DA5FF';
+  const c = color ?? defaultColors[agencyId] ?? '#b9b9b9';
 
   return (
     <svg width={size} height={size} viewBox="0 0 48 48" fill="none" style={{ flexShrink: 0 }}>

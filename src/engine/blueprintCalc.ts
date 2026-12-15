@@ -301,10 +301,16 @@ export function reflowBlueprintConnections(
           const spanW = measureOutlineWidthAtY(parentGeo.outlinePolygon, clampedY) || parentGeo.width;
           const side = child.mirrored ? -1 : 1;
           const rNode = childGeo.nodes.find((n) => n.type === 'radial');
+          const sNode = childGeo.nodes.find((n) => n.type === 'surface');
           if (rNode) {
             const embed = Math.max(0, Math.abs(rNode.x) - 0.02);
             const newLocalX = side * (spanW / 2 + embed);
             const wPt = rotateVec2(newLocalX, clampedY, parent.rotation);
+            child.x = Number((parent.x + wPt.x).toFixed(6));
+            child.y = Number((parent.y + wPt.y).toFixed(6));
+          } else if (sNode) {
+            const clampedX = Math.max(-spanW * 0.42, Math.min(spanW * 0.42, rel.x));
+            const wPt = rotateVec2(clampedX, clampedY, parent.rotation);
             child.x = Number((parent.x + wPt.x).toFixed(6));
             child.y = Number((parent.y + wPt.y).toFixed(6));
           }

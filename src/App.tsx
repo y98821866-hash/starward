@@ -166,7 +166,7 @@ export const App: React.FC = () => {
         style={{
           width: '100vw',
           height: '100vh',
-          backgroundColor: '#0B1220',
+          backgroundColor: '#050505',
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',

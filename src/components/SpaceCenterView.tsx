@@ -331,7 +331,7 @@ export const SpaceCenterView: React.FC = () => {
         width: '100%',
         height: '100%',
         overflow: 'hidden',
-        backgroundColor: '#070E1B',
+        backgroundColor: '#040404',
       }}
     >
       {/* 全景画布 */}
@@ -384,8 +384,8 @@ export const SpaceCenterView: React.FC = () => {
               fontWeight: 700,
               whiteSpace: 'nowrap',
               backgroundColor: isCareer
-                ? 'rgba(61, 165, 255, 0.2)'
-                : 'rgba(232, 198, 106, 0.2)',
+                ? 'rgba(185, 185, 185, 0.2)'
+                : 'rgba(220, 220, 220, 0.2)',
               color: isCareer ? UI_COLORS.accentBlue : UI_COLORS.milestoneGold,
               border: `1px solid ${isCareer ? UI_COLORS.accentBlue : UI_COLORS.milestoneGold}66`,
             }}
@@ -452,7 +452,7 @@ export const SpaceCenterView: React.FC = () => {
                 minHeight: 44,
                 padding: '4px 12px',
                 borderRadius: 10,
-                backgroundColor: 'rgba(9, 15, 26, 0.72)',
+                backgroundColor: 'rgba(4, 4, 4, 0.72)',
                 border: `1px solid ${UI_COLORS.border}`,
                 position: 'relative',
                 whiteSpace: 'nowrap',
@@ -497,7 +497,7 @@ export const SpaceCenterView: React.FC = () => {
                     fontSize: 13,
                     fontWeight: 700,
                     color: cf.positive ? UI_COLORS.success : UI_COLORS.danger,
-                    textShadow: '0 2px 8px rgba(0,0,0,0.85)',
+                    textShadow: '0 2px 8px rgba(0, 0, 0, 0.85)',
                     pointerEvents: 'none',
                   }}
                 >
@@ -518,7 +518,7 @@ export const SpaceCenterView: React.FC = () => {
               style={{
                 minHeight: 44,
                 padding: '0 10px',
-                borderColor: 'rgba(232, 198, 106, 0.55)',
+                borderColor: 'rgba(220, 220, 220, 0.55)',
                 color: UI_COLORS.milestoneGold,
                 fontSize: 12.5,
                 whiteSpace: 'nowrap',
@@ -656,7 +656,7 @@ export const SpaceCenterView: React.FC = () => {
                 style={{
                   borderColor: UI_COLORS.milestoneGold,
                   color: UI_COLORS.milestoneGold,
-                  backgroundColor: 'rgba(232, 198, 106, 0.14)',
+                  backgroundColor: 'rgba(220, 220, 220, 0.14)',
                 }}
               >
                 <CurrencyIcon kind="funds" size={16} />
@@ -719,10 +719,10 @@ export const SpaceCenterView: React.FC = () => {
                 minWidth: 94,
                 padding: '4px 10px',
                 borderRadius: 10,
-                border: `1px solid ${isSel ? UI_COLORS.accentBlue : 'rgba(61,165,255,0.18)'}`,
+                border: `1px solid ${isSel ? UI_COLORS.accentBlue : 'rgba(185, 185, 185, 0.18)'}`,
                 backgroundColor: isSel
-                  ? 'rgba(61, 165, 255, 0.24)'
-                  : 'rgba(15, 25, 42, 0.65)',
+                  ? 'rgba(185, 185, 185, 0.24)'
+                  : 'rgba(7, 7, 7, 0.65)',
                 color: UI_COLORS.textPrimary,
                 cursor: 'pointer',
                 display: 'flex',
@@ -751,7 +751,7 @@ export const SpaceCenterView: React.FC = () => {
                     padding: '0 5px',
                     borderRadius: 9,
                     backgroundColor: UI_COLORS.accentBlue,
-                    color: '#FFFFFF',
+                    color: '#ffffff',
                     fontSize: 11,
                     fontWeight: 700,
                     display: 'inline-flex',
@@ -815,7 +815,7 @@ export const SpaceCenterView: React.FC = () => {
                   style={{
                     padding: 14,
                     borderRadius: 12,
-                    backgroundColor: 'rgba(13, 22, 38, 0.86)',
+                    backgroundColor: 'rgba(6, 6, 6, 0.86)',
                     border: `1px solid ${lvl >= 3 ? UI_COLORS.milestoneGold : UI_COLORS.border}`,
                     display: 'flex',
                     flexDirection: 'column',
@@ -857,7 +857,7 @@ export const SpaceCenterView: React.FC = () => {
                         minHeight: 44,
                         borderColor: UI_COLORS.milestoneGold,
                         color: UI_COLORS.milestoneGold,
-                        backgroundColor: 'rgba(232, 198, 106, 0.14)',
+                        backgroundColor: 'rgba(220, 220, 220, 0.14)',
                         opacity: canAfford ? 1 : 0.5,
                       }}
                     >
@@ -873,7 +873,7 @@ export const SpaceCenterView: React.FC = () => {
                       style={{
                         minHeight: 40,
                         borderRadius: 8,
-                        backgroundColor: 'rgba(232, 198, 106, 0.12)',
+                        backgroundColor: 'rgba(220, 220, 220, 0.12)',
                         color: UI_COLORS.milestoneGold,
                         fontSize: 12,
                         fontWeight: 700,
@@ -948,7 +948,7 @@ const FacilityUpgradeFooterButton: React.FC<{
             minHeight: 44,
             borderColor: UI_COLORS.milestoneGold,
             color: UI_COLORS.milestoneGold,
-            backgroundColor: 'rgba(232, 198, 106, 0.14)',
+            backgroundColor: 'rgba(220, 220, 220, 0.14)',
             opacity: canAfford ? 1 : 0.55,
           }}
         >
@@ -1027,7 +1027,7 @@ const RndTechTreeModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }> = (
           style={{
             overflow: 'auto',
             borderRadius: 12,
-            backgroundColor: '#0A1322',
+            backgroundColor: '#050505',
             border: `1px solid ${UI_COLORS.border}`,
             position: 'relative',
           }}
@@ -1076,7 +1076,7 @@ const RndTechTreeModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }> = (
                         nodeUnlocked
                           ? UI_COLORS.accentBlue
                           : preUnlocked
-                            ? 'rgba(61, 165, 255, 0.55)'
+                            ? 'rgba(185, 185, 185, 0.55)'
                             : UI_COLORS.border
                       }
                       strokeWidth={nodeUnlocked ? 2.4 : 1.6}
@@ -1120,13 +1120,13 @@ const RndTechTreeModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }> = (
                     padding: 4,
                     cursor: 'pointer',
                     backgroundColor: unlocked
-                      ? 'rgba(25, 48, 82, 0.9)'
+                      ? 'rgba(13, 13, 13, 0.9)'
                       : canBuy
-                        ? 'rgba(20, 36, 62, 0.92)'
-                        : 'rgba(13, 20, 34, 0.88)',
+                        ? 'rgba(10, 10, 10, 0.92)'
+                        : 'rgba(6, 6, 6, 0.88)',
                     border: `${isSel ? 2.5 : 1.5}px solid ${
                       isSel
-                        ? '#FFFFFF'
+                        ? '#ffffff'
                         : unlocked
                           ? UI_COLORS.success
                           : canBuy
@@ -1134,9 +1134,9 @@ const RndTechTreeModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }> = (
                             : UI_COLORS.border
                     }`,
                     boxShadow: isSel
-                      ? '0 0 16px rgba(61,165,255,0.55)'
+                      ? '0 0 16px rgba(185, 185, 185, 0.55)'
                       : canBuy
-                        ? '0 0 10px rgba(61,165,255,0.28)'
+                        ? '0 0 10px rgba(185, 185, 185, 0.28)'
                         : 'none',
                     display: 'flex',
                     flexDirection: 'column',
@@ -1175,12 +1175,12 @@ const RndTechTreeModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }> = (
                       borderRadius: 8,
                       fontSize: 10,
                       fontWeight: 700,
-                      backgroundColor: unlocked ? UI_COLORS.success : '#132238',
-                      color: unlocked ? '#081510' : UI_COLORS.scienceBlue,
+                      backgroundColor: unlocked ? UI_COLORS.success : '#0a0a0a',
+                      color: unlocked ? '#050505' : UI_COLORS.scienceBlue,
                       border: `1px solid ${unlocked ? UI_COLORS.success : UI_COLORS.scienceBlue}77`,
                     }}
                   >
-                    {unlocked ? <ActionIcon name="check" size={11} color="#081510" /> : node.costScience}
+                    {unlocked ? <ActionIcon name="check" size={11} color="#050505" /> : node.costScience}
                   </span>
                 </button>
               );
@@ -1202,7 +1202,7 @@ const RndTechTreeModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }> = (
             style={{
               padding: 14,
               borderRadius: 12,
-              backgroundColor: 'rgba(13, 22, 38, 0.85)',
+              backgroundColor: 'rgba(6, 6, 6, 0.85)',
               border: `1px solid ${UI_COLORS.border}`,
               display: 'flex',
               flexDirection: 'column',
@@ -1226,7 +1226,7 @@ const RndTechTreeModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }> = (
                 style={{
                   padding: '8px 12px',
                   borderRadius: 8,
-                  backgroundColor: 'rgba(76, 216, 132, 0.16)',
+                  backgroundColor: 'rgba(199, 199, 199, 0.16)',
                   color: UI_COLORS.success,
                   fontSize: 13,
                   fontWeight: 700,
@@ -1286,7 +1286,7 @@ const RndTechTreeModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }> = (
                   style={{
                     padding: 6,
                     borderRadius: 10,
-                    backgroundColor: active ? 'rgba(61,165,255,0.2)' : 'rgba(13,22,38,0.75)',
+                    backgroundColor: active ? 'rgba(185, 185, 185, 0.2)' : 'rgba(6, 6, 6, 0.75)',
                     border: `1px solid ${active ? UI_COLORS.accentBlue : UI_COLORS.border}`,
                     color: UI_COLORS.textPrimary,
                     cursor: 'pointer',
@@ -1427,7 +1427,7 @@ const MissionControlModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }> 
                     position: 'relative',
                     borderRadius: 12,
                     padding: '14px 16px 14px 20px',
-                    backgroundColor: 'rgba(13, 22, 38, 0.85)',
+                    backgroundColor: 'rgba(6, 6, 6, 0.85)',
                     border: `1px solid ${UI_COLORS.border}`,
                     overflow: 'hidden',
                     display: 'flex',
@@ -1571,10 +1571,10 @@ export const AstronautPortraitSvg: React.FC<{
   const { faceShape, skinColor, hairStyle, hairColor, glasses } = profile.appearance;
   const collarColor =
     profile.role === 'pilot'
-      ? '#E5853B'
+      ? '#bfbfbf'
       : profile.role === 'engineer'
-        ? '#3DA5FF'
-        : '#4CD884';
+        ? '#b9b9b9'
+        : '#c7c7c7';
 
   const rx = faceShape === 0 ? 22 : faceShape === 1 ? 24 : faceShape === 2 ? 20 : 23;
   const ry = faceShape === 0 ? 26 : faceShape === 1 ? 24 : faceShape === 2 ? 28 : 25;
@@ -1585,15 +1585,15 @@ export const AstronautPortraitSvg: React.FC<{
       height={Math.round(size * 1.18)}
       viewBox="0 0 120 140"
       fill="none"
-      style={{ borderRadius: 10, backgroundColor: '#0C1728', flexShrink: 0 }}
+      style={{ borderRadius: 10, backgroundColor: '#060606', flexShrink: 0 }}
     >
       {/* 背景微光环 */}
       <circle cx="60" cy="60" r="44" fill={collarColor} fillOpacity="0.1" />
       {/* 宇航服肩部与金属生命维持领环 */}
       <path
         d="M16 140 C18 106, 40 98, 60 98 C80 98, 102 106, 104 140 Z"
-        fill="#E5ECF5"
-        stroke="#8A99AD"
+        fill="#f3f3f3"
+        stroke="#bdbdbd"
         strokeWidth="2"
       />
       <path d="M36 102 C44 114, 76 114, 84 102" stroke={collarColor} strokeWidth="6" strokeLinecap="round" />
@@ -1637,14 +1637,14 @@ export const AstronautPortraitSvg: React.FC<{
       )}
 
       {/* 眼睛与眉毛 */}
-      <circle cx="51" cy="54" r={expression === 'scared' ? 3.3 : 2.5} fill="#182232" />
-      <circle cx="69" cy="54" r={expression === 'scared' ? 3.3 : 2.5} fill="#182232" />
-      <circle cx="51.8" cy="53.2" r="0.9" fill="#FFFFFF" />
-      <circle cx="69.8" cy="53.2" r="0.9" fill="#FFFFFF" />
+      <circle cx="51" cy="54" r={expression === 'scared' ? 3.3 : 2.5} fill="#0a0a0a" />
+      <circle cx="69" cy="54" r={expression === 'scared' ? 3.3 : 2.5} fill="#0a0a0a" />
+      <circle cx="51.8" cy="53.2" r="0.9" fill="#ffffff" />
+      <circle cx="69.8" cy="53.2" r="0.9" fill="#ffffff" />
 
       {/* 可选眼镜 */}
       {glasses && (
-        <g stroke="#2B394F" strokeWidth="1.8">
+        <g stroke="#111111" strokeWidth="1.8">
           <rect x="44" y="49" width="13" height="10" rx="3" />
           <rect x="63" y="49" width="13" height="10" rx="3" />
           <line x1="57" y1="54" x2="63" y2="54" />
@@ -1653,16 +1653,16 @@ export const AstronautPortraitSvg: React.FC<{
 
       {/* 实时表情嘴巴 */}
       {expression === 'calm' && (
-        <path d="M54 68 Q60 73 66 68" stroke="#6E3B2B" strokeWidth="2.2" strokeLinecap="round" />
+        <path d="M54 68 Q60 73 66 68" stroke="#7f7f7f" strokeWidth="2.2" strokeLinecap="round" />
       )}
       {expression === 'focused' && (
-        <line x1="54" y1="69" x2="66" y2="69" stroke="#6E3B2B" strokeWidth="2.2" strokeLinecap="round" />
+        <line x1="54" y1="69" x2="66" y2="69" stroke="#7f7f7f" strokeWidth="2.2" strokeLinecap="round" />
       )}
       {expression === 'excited' && (
-        <path d="M52 66 Q60 77 68 66 Z" fill="#8C3B32" />
+        <path d="M52 66 Q60 77 68 66 Z" fill="#888888" />
       )}
       {expression === 'scared' && (
-        <ellipse cx="60" cy="70" rx="4.5" ry="5.5" fill="#6E2B2B" />
+        <ellipse cx="60" cy="70" rx="4.5" ry="5.5" fill="#131313" />
       )}
     </svg>
   );
@@ -1716,7 +1716,7 @@ const AstronautComplexModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }
                 style={{
                   padding: 12,
                   borderRadius: 12,
-                  backgroundColor: 'rgba(13, 22, 38, 0.85)',
+                  backgroundColor: 'rgba(6, 6, 6, 0.85)',
                   border: `1px solid ${UI_COLORS.border}`,
                   display: 'flex',
                   flexDirection: 'column',
@@ -1744,8 +1744,8 @@ const AstronautComplexModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }
                     borderRadius: 999,
                     backgroundColor:
                       a.status === 'available'
-                        ? 'rgba(76, 216, 132, 0.16)'
-                        : 'rgba(61, 165, 255, 0.2)',
+                        ? 'rgba(199, 199, 199, 0.16)'
+                        : 'rgba(185, 185, 185, 0.2)',
                     color: a.status === 'available' ? UI_COLORS.success : UI_COLORS.accentBlue,
                   }}
                 >
@@ -1773,7 +1773,7 @@ const AstronautComplexModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }
                 style={{
                   padding: 12,
                   borderRadius: 12,
-                  backgroundColor: 'rgba(13, 22, 38, 0.65)',
+                  backgroundColor: 'rgba(6, 6, 6, 0.65)',
                   border: `1px solid ${UI_COLORS.border}`,
                   display: 'flex',
                   flexDirection: 'column',
@@ -1828,8 +1828,8 @@ const TerrainSilhouetteCardCanvas: React.FC<{
 
     // 星空/天体背景
     const bg = ctx.createLinearGradient(0, 0, 0, h);
-    bg.addColorStop(0, '#070E1C');
-    bg.addColorStop(1, discovered ? `${accentColor}33` : '#0E192D');
+    bg.addColorStop(0, '#040404');
+    bg.addColorStop(1, discovered ? `${accentColor}33` : '#070707');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
 
@@ -1857,9 +1857,9 @@ const TerrainSilhouetteCardCanvas: React.FC<{
     }
     ctx.lineTo(w, h);
     ctx.closePath();
-    ctx.fillStyle = discovered ? accentColor : '#152238';
+    ctx.fillStyle = discovered ? accentColor : '#0a0a0a';
     ctx.fill();
-    ctx.strokeStyle = discovered ? '#FFFFFF88' : '#2A3A52';
+    ctx.strokeStyle = discovered ? '#ffffff88' : '#111111';
     ctx.lineWidth = 1.4;
     ctx.stroke();
   }, [body, startDeg, endDeg, discovered, accentColor]);
@@ -1946,7 +1946,7 @@ const ArchivesCodexModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }> =
                       minHeight: 44,
                       borderRadius: 999,
                       border: `1px solid ${active ? b.themeColor : UI_COLORS.border}`,
-                      backgroundColor: active ? `${b.themeColor}33` : 'rgba(13,22,38,0.75)',
+                      backgroundColor: active ? `${b.themeColor}33` : 'rgba(6, 6, 6, 0.75)',
                       color: UI_COLORS.textPrimary,
                       fontSize: 12.5,
                       fontWeight: active ? 700 : 500,
@@ -1982,7 +1982,7 @@ const ArchivesCodexModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }> =
                     style={{
                       padding: 10,
                       borderRadius: 12,
-                      backgroundColor: 'rgba(13, 22, 38, 0.85)',
+                      backgroundColor: 'rgba(6, 6, 6, 0.85)',
                       border: `1px solid ${disc ? UI_COLORS.milestoneGold : UI_COLORS.border}`,
                       display: 'flex',
                       flexDirection: 'column',
@@ -2009,7 +2009,7 @@ const ArchivesCodexModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }> =
                           : `Near ${Math.round((lm.startDeg + lm.endDeg) / 2)}° on ${body.nameEn}`}
                     </div>
                     {isFound && (
-                      <div style={{ fontSize: 11, color: '#B7C6DC', lineHeight: 1.35 }}>
+                      <div style={{ fontSize: 11, color: '#dbdbdb', lineHeight: 1.35 }}>
                         {lang === 'zh' ? lm.loreZh : lm.loreEn}
                       </div>
                     )}
@@ -2042,7 +2042,7 @@ const ArchivesCodexModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }> =
                         style={{
                           padding: 9,
                           borderRadius: 11,
-                          backgroundColor: 'rgba(13, 22, 38, 0.72)',
+                          backgroundColor: 'rgba(6, 6, 6, 0.72)',
                           border: `1px solid ${disc ? UI_COLORS.accentBlue : UI_COLORS.border}`,
                           display: 'flex',
                           flexDirection: 'column',
@@ -2093,7 +2093,7 @@ const ArchivesCodexModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }> =
                       minHeight: 44,
                       borderRadius: 999,
                       border: `1px solid ${active ? b.themeColor : UI_COLORS.border}`,
-                      backgroundColor: active ? `${b.themeColor}33` : 'rgba(13,22,38,0.75)',
+                      backgroundColor: active ? `${b.themeColor}33` : 'rgba(6, 6, 6, 0.75)',
                       color: UI_COLORS.textPrimary,
                       fontSize: 12.5,
                       fontWeight: active ? 700 : 500,
@@ -2112,7 +2112,7 @@ const ArchivesCodexModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }> =
                 borderRadius: 12,
                 border: `1px solid ${UI_COLORS.border}`,
                 overflow: 'hidden',
-                backgroundColor: 'rgba(11, 18, 32, 0.82)',
+                backgroundColor: 'rgba(5, 5, 5, 0.82)',
               }}
             >
               <div
@@ -2143,7 +2143,7 @@ const ArchivesCodexModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }> =
                       display: 'grid',
                       gridTemplateColumns: '180px repeat(6, 1fr)',
                       padding: '8px 12px',
-                      borderBottom: '1px solid rgba(42, 58, 82, 0.35)',
+                      borderBottom: '1px solid rgba(17, 17, 17, 0.35)',
                       fontSize: 12,
                       alignItems: 'center',
                     }}
@@ -2184,7 +2184,7 @@ const ArchivesCodexModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }> =
                   style={{
                     padding: 14,
                     borderRadius: 12,
-                    backgroundColor: 'rgba(13, 22, 38, 0.88)',
+                    backgroundColor: 'rgba(6, 6, 6, 0.88)',
                     border: `1px solid ${found ? UI_COLORS.milestoneGold : UI_COLORS.border}`,
                     display: 'flex',
                     flexDirection: 'column',
@@ -2219,7 +2219,7 @@ const ArchivesCodexModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }> =
                   style={{
                     padding: 14,
                     borderRadius: 12,
-                    backgroundColor: 'rgba(13, 22, 38, 0.85)',
+                    backgroundColor: 'rgba(6, 6, 6, 0.85)',
                     border: `1px solid ${unlocked ? UI_COLORS.milestoneGold : UI_COLORS.border}`,
                     display: 'flex',
                     alignItems: 'center',
@@ -2230,18 +2230,18 @@ const ArchivesCodexModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }> =
                   <svg width={46} height={50} viewBox="0 0 48 52" fill="none" style={{ flexShrink: 0 }}>
                     <polygon
                       points="24,2 45,14 45,38 24,50 3,38 3,14"
-                      fill={unlocked ? 'rgba(232,198,106,0.24)' : 'rgba(42,58,82,0.3)'}
-                      stroke={unlocked ? UI_COLORS.milestoneGold : '#4B5E78'}
+                      fill={unlocked ? 'rgba(220, 220, 220, 0.24)' : 'rgba(17, 17, 17, 0.3)'}
+                      stroke={unlocked ? UI_COLORS.milestoneGold : '#919191'}
                       strokeWidth="2.4"
                     />
                     <polygon
                       points="24,8 39,17 39,35 24,44 9,35 9,17"
-                      stroke={unlocked ? '#FFF0B8' : '#33455E'}
+                      stroke={unlocked ? '#f5f5f5' : '#777777'}
                       strokeWidth="1.2"
                     />
                     <path
                       d="M24 16l2.4 5 5.6.8-4 3.9.9 5.5L24 28.6l-4.9 2.6.9-5.5-4-3.9 5.6-.8L24 16Z"
-                      fill={unlocked ? UI_COLORS.milestoneGold : '#5E7290'}
+                      fill={unlocked ? UI_COLORS.milestoneGold : '#a1a1a1'}
                     />
                   </svg>
                   <div>
@@ -2304,7 +2304,7 @@ const TrackingStationModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }>
                 style={{
                   padding: 14,
                   borderRadius: 12,
-                  backgroundColor: 'rgba(13, 22, 38, 0.85)',
+                  backgroundColor: 'rgba(6, 6, 6, 0.85)',
                   border: `1px solid ${UI_COLORS.border}`,
                   display: 'flex',
                   alignItems: 'center',
@@ -2362,7 +2362,7 @@ const TrackingStationModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }>
                   style={{
                     padding: '10px 14px',
                     borderRadius: 10,
-                    backgroundColor: 'rgba(13, 22, 38, 0.65)',
+                    backgroundColor: 'rgba(6, 6, 6, 0.65)',
                     border: `1px solid ${UI_COLORS.border}`,
                     fontSize: 13,
                   }}
@@ -2372,7 +2372,7 @@ const TrackingStationModal: React.FC<{ lang: 'zh' | 'en'; onClose: () => void }>
                     {b ? (lang === 'zh' ? b.nameZh : b.nameEn) : so.bodyId} ({so.plantedBy})
                   </span>
                   {so.plaqueText && (
-                    <div style={{ fontSize: 12, color: '#CBD6E6', marginTop: 3 }}>
+                    <div style={{ fontSize: 12, color: '#e5e5e5', marginTop: 3 }}>
                       “{so.plaqueText}”
                     </div>
                   )}

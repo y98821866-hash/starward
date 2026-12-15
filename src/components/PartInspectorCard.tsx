@@ -131,7 +131,7 @@ export const PartInspectorCard: React.FC<{
     specRows.push({
       label: lang === 'zh' ? '光伏发电输出 (1 AU)' : 'Solar Output (1 AU)',
       value: `+${cap.solarPeakEcPerSec} EC/s${cap.solarSunTracking ? (lang === 'zh' ? ' · 自动追日' : ' · Tracking') : ''}`,
-      accent: '#7CF27C',
+      accent: '#d9d9d9',
     });
   }
   if (cap.generatorEcPerSec) {
@@ -144,7 +144,7 @@ export const PartInspectorCard: React.FC<{
           ? '同位素/核能持续供电'
           : 'Generator Output',
       value: `+${cap.generatorEcPerSec} EC/s`,
-      accent: '#7CF27C',
+      accent: '#d9d9d9',
     });
   }
   if (cap.antenna) {
@@ -230,7 +230,7 @@ export const PartInspectorCard: React.FC<{
             width: compact ? 68 : 80,
             height: compact ? 68 : 80,
             borderRadius: 10,
-            backgroundColor: 'rgba(9, 15, 26, 0.85)',
+            backgroundColor: 'rgba(4, 4, 4, 0.85)',
             border: `1px solid ${UI_COLORS.border}`,
             display: 'flex',
             alignItems: 'center',
@@ -299,9 +299,9 @@ export const PartInspectorCard: React.FC<{
                   fontSize: 11,
                   padding: '1px 7px',
                   borderRadius: 8,
-                  backgroundColor: 'rgba(76, 216, 132, 0.16)',
+                  backgroundColor: 'rgba(199, 199, 199, 0.16)',
                   color: UI_COLORS.success,
-                  border: '1px solid rgba(76, 216, 132, 0.4)',
+                  border: '1px solid rgba(199, 199, 199, 0.4)',
                 }}
               >
                 {lang === 'zh'
@@ -334,8 +334,8 @@ export const PartInspectorCard: React.FC<{
             gap: 3,
             padding: '6px 10px',
             borderRadius: 8,
-            backgroundColor: 'rgba(61, 165, 255, 0.1)',
-            border: '1px solid rgba(61, 165, 255, 0.25)',
+            backgroundColor: 'rgba(185, 185, 185, 0.1)',
+            border: '1px solid rgba(185, 185, 185, 0.25)',
             fontSize: 12,
             color: UI_COLORS.scienceBlue,
           }}
@@ -366,7 +366,7 @@ export const PartInspectorCard: React.FC<{
           display: 'grid',
           gridTemplateColumns: '1fr',
           gap: 4,
-          backgroundColor: 'rgba(9, 15, 26, 0.55)',
+          backgroundColor: 'rgba(4, 4, 4, 0.55)',
           borderRadius: 10,
           padding: '8px 10px',
           border: `1px solid ${UI_COLORS.border}`,
@@ -382,7 +382,7 @@ export const PartInspectorCard: React.FC<{
               gap: 8,
               fontSize: 12.5,
               padding: '2px 0',
-              borderBottom: '1px solid rgba(42, 58, 82, 0.35)',
+              borderBottom: '1px solid rgba(17, 17, 17, 0.35)',
             }}
           >
             <span style={{ color: UI_COLORS.textSecondary }}>{row.label}</span>
@@ -418,7 +418,7 @@ export const PartInspectorCard: React.FC<{
                     gap: 5,
                     padding: '4px 9px',
                     borderRadius: 8,
-                    backgroundColor: 'rgba(9, 15, 26, 0.7)',
+                    backgroundColor: 'rgba(4, 4, 4, 0.7)',
                     border: `1px solid ${rSpec.color}55`,
                     fontSize: 12,
                   }}
@@ -442,10 +442,10 @@ export const PartInspectorCard: React.FC<{
         style={{
           fontSize: 12.5,
           lineHeight: 1.58,
-          color: '#CBD6E6',
+          color: '#e5e5e5',
           padding: '8px 10px',
           borderLeft: `3px solid ${UI_COLORS.accentBlue}`,
-          backgroundColor: 'rgba(22, 34, 54, 0.55)',
+          backgroundColor: 'rgba(10, 10, 10, 0.55)',
           borderRadius: '0 8px 8px 0',
         }}
       >
