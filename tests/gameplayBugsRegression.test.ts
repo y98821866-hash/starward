@@ -5,6 +5,8 @@ import {
   CELESTIAL_MAP,
   EARTH_BODY,
   EASTER_EGGS,
+  sampleBiomeAtAngle,
+  sampleLandmarkAtAngle,
   sampleTerrainElevationM,
 } from '../src/data/celestials';
 import {
@@ -19,6 +21,7 @@ import {
 } from '../src/engine/physics';
 import { orbitToState, stateToOrbit } from '../src/engine/orbit';
 import { renderOrbitalMap } from '../src/renderer/mapRenderer';
+import { renderCelestialAndTerrain } from '../src/renderer/terrainRenderer';
 import { ParticleSystem } from '../src/renderer/fxRenderer';
 import { useGameStore } from '../src/store/gameStore';
 import { Blueprint } from '../src/types';
@@ -1166,14 +1169,9 @@ describe('Real Gameplay Full-Loop Bug Regression Suite', () => {
     }
   });
 
-  // TODO(飞行物理待修，用户要求素材完成后再修 bug)：
-  //  - 雷鸟：侧视机翼改版后升力不足，60s 内仅爬升到约 6m
-  //  - 苍鹰：跑道滑跑 60s 内发生 11 次爆炸
-  // 修复后去掉 .skip，并将爬升断言恢复为 > 20m。
-  it.skip('13b. SPH aircraft take off from the runway with zero explosions and climb away', () => {
+  it('13b. SPH aircraft take off from the runway with zero explosions and climb cleanly above 120m', () => {
     const sphPresets = STARTER_BLUEPRINTS.filter((bp) => bp.facility === 'sph');
     for (const bp of sphPresets) {
-      // 13b. Runway horizontal takeoff & pitch-up climb to > 120m ASL with zero collisions
       const plane = spawnVesselFromBlueprint({
         blueprint: bp,
         partCatalog: PART_CATALOG,
@@ -1191,8 +1189,17 @@ describe('Real Gameplay Full-Loop Bug Regression Suite', () => {
       triggerNextStage(plane, world, PART_CATALOG, EARTH_BODY, 0);
 
       let explosions = 0;
-      for (let step = 1; step <= 1200; step++) {
-        const steer = plane.surfaceSpeedMS > 55 ? 0.85 : 0;
+      for (let step = 1; step <= 800; step++) {
+        const localUp = Math.atan2(plane.y, plane.x);
+        const horizRightAngle = localUp - Math.PI / 2;
+        let pitchAboveHoriz = plane.angle - horizRightAngle;
+        while (pitchAboveHoriz > Math.PI) pitchAboveHoriz -= Math.PI * 2;
+        while (pitchAboveHoriz < -Math.PI) pitchAboveHoriz += Math.PI * 2;
+
+        // Rotate smoothly once airspeed > 60 m/s and hold ~18 deg climb pitch
+        const steer =
+          plane.surfaceSpeedMS > 60 && pitchAboveHoriz < (18 * Math.PI) / 180 ? 0.9 : 0;
+
         const out = stepFlightWorld({
           vessels: world,
           activeVesselId: plane.id,
@@ -1208,7 +1215,147 @@ describe('Real Gameplay Full-Loop Bug Regression Suite', () => {
       }
 
       expect(explosions, `${bp.name} suffered runway takeoff explosion`).toBe(0);
-      expect(plane.altitudeTerrainM, `${bp.name} must lift off and climb cleanly`).toBeGreaterThan(20);
+      expect(plane.altitudeTerrainM, `${bp.name} must lift off and climb cleanly`).toBeGreaterThan(120);
+
+      // Also test aggressive pilot input: holding full pull-up (steerInput = +1) continuously from 1.5s low speed!
+      const planeFullPull = spawnVesselFromBlueprint({
+        blueprint: bp,
+        partCatalog: PART_CATALOG,
+        body: EARTH_BODY,
+        launchAngleDeg: 0.25,
+        sampleElevationFn: sampleTerrainElevationM,
+        utSec: 0,
+        assignedCrewIds: ['astro_1', 'astro_2'],
+        horizontalRunway: true,
+      });
+      const worldPull = [planeFullPull];
+      planeFullPull.throttle = 1.0;
+      planeFullPull.brakesEnabled = false;
+      triggerNextStage(planeFullPull, worldPull, PART_CATALOG, EARTH_BODY, 0);
+
+      let pullExplosions = 0;
+      for (let step = 1; step <= 280; step++) {
+        const utNow = step * 0.05;
+        const out = stepFlightWorld({
+          vessels: worldPull,
+          activeVesselId: planeFullPull.id,
+          partCatalog: PART_CATALOG,
+          bodyMap: CELESTIAL_MAP,
+          sampleElevationFn: sampleTerrainElevationM,
+          dtSec: 0.05,
+          timeWarp: 1,
+          utSec: utNow,
+          steerInput: utNow >= 1.5 ? 1.0 : 0,
+        });
+        pullExplosions += out.explosions.length;
+      }
+      const rNow = Math.hypot(planeFullPull.x, planeFullPull.y);
+      const rxNow = planeFullPull.x / rNow;
+      const ryNow = planeFullPull.y / rNow;
+      const fwdDotEast = Math.cos(planeFullPull.angle) * ryNow - Math.sin(planeFullPull.angle) * rxNow;
+      const sinPitchEnd = Math.cos(planeFullPull.angle) * rxNow + Math.sin(planeFullPull.angle) * ryNow;
+
+      expect(pullExplosions, `${bp.name} exploded under continuous full pull-up`).toBe(0);
+      expect(fwdDotEast, `${bp.name} flipped backward over vertical under full pull-up!`).toBeGreaterThan(0.5);
+      expect(sinPitchEnd, `${bp.name} must hold positive climb pitch`).toBeGreaterThan(0.15);
+      expect(planeFullPull.verticalSpeedMS, `${bp.name} must climb upward`).toBeGreaterThan(10);
+      expect(planeFullPull.altitudeTerrainM, `${bp.name} must gain altitude under full pull-up`).toBeGreaterThan(40);
+    }
+  });
+
+  it('14. anchors ground lines strictly to world coordinates so they shift in camera view when the vessel moves', () => {
+    // Capture vertical ground tick lines near the bottom of screen (around local theta = 90 deg, top of planet where +x_world is right on screen!)
+    const captureGroundTickScreenXs = (shiftMetersX: number): number[] => {
+      const segments: { x0: number; y0: number; x1: number; y1: number }[] = [];
+      let curX = 0;
+      let curY = 0;
+      let inTransform = false;
+      const baseCtx = createMockCanvas2D();
+      const spyCtx = new Proxy(baseCtx, {
+        get(target, prop) {
+          if (prop === 'translate' || prop === 'rotate') {
+            return () => {
+              inTransform = true;
+            };
+          }
+          if (prop === 'restore') {
+            return () => {
+              inTransform = false;
+            };
+          }
+          if (prop === 'moveTo') {
+            return (x: number, y: number) => {
+              curX = x;
+              curY = y;
+            };
+          }
+          if (prop === 'lineTo') {
+            return (x: number, y: number) => {
+              if (!inTransform) {
+                segments.push({ x0: curX, y0: curY, x1: x, y1: y });
+              }
+              curX = x;
+              curY = y;
+            };
+          }
+          return (target as unknown as Record<string, unknown>)[prop as string];
+        },
+      });
+
+      const th0 = Math.PI / 2; // North pole: local tangent is horizontal (+worldX = +screenX), local radial is +worldY
+      const elev = sampleTerrainElevationM(EARTH_BODY, th0);
+      const originX = shiftMetersX;
+      const originY = EARTH_BODY.radiusM + elev + 12;
+
+      renderCelestialAndTerrain(spyCtx, {
+        body: EARTH_BODY,
+        api: {
+          sampleElevationM: sampleTerrainElevationM,
+          sampleBiome: sampleBiomeAtAngle,
+          sampleLandmark: sampleLandmarkAtAngle,
+        },
+        originX,
+        originY,
+        pxPerMeter: 18,
+        canvasWidthPx: 1180,
+        canvasHeightPx: 820,
+        sunDirX: 0,
+        sunDirY: 1,
+        skyHorizonColor: '#000000',
+        timeSec: 0,
+        quality: 'high',
+        launchpadLevel: 2,
+      });
+
+      // Vertical ground ticks near view center (|x| < 18m, radial length > 1.5m and nearly vertical |dx| < 0.2m)
+      return segments
+        .filter(
+          (s) =>
+            Math.abs(s.x0) < 18 &&
+            Math.abs(s.x1 - s.x0) < 0.15 &&
+            Math.abs(s.y1 - s.y0) > 1.5 &&
+            Math.abs(s.y1 - s.y0) < 200
+        )
+        .map((s) => Number(s.x0.toFixed(3)))
+        .sort((a, b) => a - b);
+    };
+
+    const ticksAt0 = captureGroundTickScreenXs(0);
+    const shiftM = 1.35; // Fractional shift not equal to grid period
+    const ticksShifted = captureGroundTickScreenXs(shiftM);
+
+    expect(ticksAt0.length).toBeGreaterThan(8);
+    expect(ticksShifted.length).toBeGreaterThan(8);
+
+    // Every interior tick from ticksAt0 (within [-14, +14]) must appear at x - shiftM in ticksShifted (proving world-anchored motion!)
+    const interior = ticksAt0.filter((x) => x > -14 && x < 14);
+    expect(interior.length).toBeGreaterThan(5);
+    for (const x0 of interior) {
+      const expectedShiftedX = x0 - shiftM;
+      const hasMovedMatch = ticksShifted.some((xs) => Math.abs(xs - expectedShiftedX) < 0.05);
+      const stuckAtSameScreenPos = ticksShifted.some((xs) => Math.abs(xs - x0) < 0.05);
+      expect(hasMovedMatch, `Ground line at ${x0}m did not move to ${expectedShiftedX}m when vessel moved!`).toBe(true);
+      expect(stuckAtSameScreenPos, `Ground line stuck at camera position ${x0}m!`).toBe(false);
     }
   });
 });

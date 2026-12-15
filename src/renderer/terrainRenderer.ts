@@ -289,29 +289,22 @@ export function renderCelestialAndTerrain(
     ctx.fill();
   }
 
-  // (b) 随相邻地貌平滑过渡的浅层风化层带 (3 ~ 160 m，比当地地表覆盖色暗 15%)
+  // (b) 随相邻地貌平滑过渡的浅层风化层带（合并为单条连续弧段带，彻底消除随镜头中心分段造成的静止假竖线！）
   const shallowThickM = Math.min(160 * body.heightScaleK, Math.max(12, deepDepthM * 0.08));
   if (shallowThickM * pxPerMeter >= 2.2) {
-    const chunkStep = 4;
-    for (let i = 0; i < pts.length - 1; i += chunkStep) {
-      const j = Math.min(pts.length - 1, i + chunkStep);
-      const midP = pts[(i + j) >> 1];
-      ctx.fillStyle = midP.colors.subsurfaceShallowColor;
-      ctx.beginPath();
-      for (let k = i; k <= j; k++) {
-        const pk = pts[k];
-        if (k === i) ctx.moveTo(pk.sx, pk.sy);
-        else ctx.lineTo(pk.sx, pk.sy);
-      }
-      for (let k = j; k >= i; k--) {
-        const pk = pts[k];
-        const rx = pk.sx - pk.nx * shallowThickM;
-        const ry = pk.sy - pk.ny * shallowThickM;
-        ctx.lineTo(rx, ry);
-      }
-      ctx.closePath();
-      ctx.fill();
+    ctx.fillStyle = centerPt.colors.subsurfaceShallowColor;
+    ctx.beginPath();
+    for (let k = 0; k < pts.length; k++) {
+      const pk = pts[k];
+      if (k === 0) ctx.moveTo(pk.sx, pk.sy);
+      else ctx.lineTo(pk.sx, pk.sy);
     }
+    for (let k = pts.length - 1; k >= 0; k--) {
+      const pk = pts[k];
+      ctx.lineTo(pk.sx - pk.nx * shallowThickM, pk.sy - pk.ny * shallowThickM);
+    }
+    ctx.closePath();
+    ctx.fill();
   }
 
   // (c) 视野内任何包含 customStrata 的地标水平彩色岩层（科罗拉多大峡谷 7 层岩层、火星水手号峡谷岩层）
@@ -425,85 +418,61 @@ export function renderCelestialAndTerrain(
 
   ctx.restore(); // end subsoil clip
 
-  // 2.5 地表覆盖层带（使用 sampleSurfaceColors 输出的边界混色、海滩带、坡度裸岩、雪线 + 真实坡面法线受光）
+  // 2.5 地表覆盖层连续轮廓带 + 严格锚定在星球绝对世界经度上的地面地质刻度竖线（移动时在视角中 100% 真实位移！）
   const crustThickM = Math.max(2.2, 3.6 / Math.max(0.2, Math.min(2.2, pxPerMeter * 0.08)));
+  ctx.fillStyle = centerPt.colors.surfaceColor;
+  ctx.beginPath();
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    if (i === 0) ctx.moveTo(p.sx, p.sy);
+    else ctx.lineTo(p.sx, p.sy);
+  }
+  for (let i = pts.length - 1; i >= 0; i--) {
+    const p = pts[i];
+    ctx.lineTo(p.sx - p.nx * crustThickM, p.sy - p.ny * crustThickM);
+  }
+  ctx.closePath();
+  ctx.fill();
+
+  // 绘制严格锁定在星球固定世界角度 theta 上的地表刻度线与浅层地质节理线（绝不随相机中心浮动！）
+  {
+    const circumM = TWO_PI * body.radiusM;
+    const targetMinorM = Math.max(2, 12 / Math.max(1e-6, pxPerMeter));
+    const pow2M = Math.pow(2, Math.floor(Math.log2(targetMinorM)));
+    const totalDivs = Math.max(64, Math.round(circumM / pow2M));
+    const minorStepRad = TWO_PI / totalDivs;
+    const iStart = Math.floor(minAngle / minorStepRad);
+    const iEnd = Math.ceil(maxAngle / minorStepRad);
+    const drawDeepTicks = shallowThickM * pxPerMeter >= 6;
+
+    ctx.save();
+    ctx.strokeStyle = '#CFCFCF';
+    ctx.lineWidth = 1.05 / pxPerMeter;
+    ctx.beginPath();
+    for (let idx = iStart; idx <= iEnd; idx++) {
+      const th = idx * minorStepRad;
+      const elev = api.sampleElevationM(body, th);
+      const rSurf = body.radiusM + elev;
+      const cosT = Math.cos(th);
+      const sinT = Math.sin(th);
+      const sx0 = rSurf * cosT - originX;
+      const sy0 = -(rSurf * sinT - originY);
+      const isMajor = ((idx % 4) + 4) % 4 === 0;
+      const tickDepth = isMajor && drawDeepTicks ? shallowThickM : crustThickM;
+      const rIn = rSurf - tickDepth;
+      ctx.moveTo(sx0, sy0);
+      ctx.lineTo(rIn * cosT - originX, -(rIn * sinT - originY));
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // >60° 悬崖（及乌鲁鲁 80° 陡壁）固定在世界角度网格上的竖向风化节理裂纹
   for (let i = 0; i < pts.length - 1; i++) {
     const p0 = pts[i];
-    const p1 = pts[i + 1];
-
-    // 真实坡面世界外法线 (dy, -dx) 与太阳向量点积，呈现立体向阳坡与背阴坡
-    const segDx = p1.wx - p0.wx;
-    const segDy = p1.wy - p0.wy;
-    const segLen = Math.max(1e-3, Math.hypot(segDx, segDy));
-    const slopeNx = segDy / segLen;
-    const slopeNy = -segDx / segLen;
-    const slopeSunDot = slopeNx * opts.sunDirX + slopeNy * opts.sunDirY;
-    const radialSunDot = Math.cos(p0.theta) * opts.sunDirX + Math.sin(p0.theta) * opts.sunDirY;
-
-    let baseCol = p0.colors.surfaceColor;
-    let litCol = p0.colors.surfaceLitColor;
-    let shadeCol = p0.colors.surfaceShadeColor;
-
-    const realElevM = body.heightScaleK > 0 ? p0.elev / body.heightScaleK : p0.elev;
-
-    // 珠峰 8200~8400m 北坡黄色大理岩带覆盖层显露 #D8B863
-    if (
-      p0.landmark?.decoration === 'everestYellowBandAndBannerCloud' &&
-      realElevM >= 8200 &&
-      realElevM <= 8400
-    ) {
-      baseCol = '#D8B863';
-      litCol = '#F0D584';
-      shadeCol = '#A68A42';
-    }
-
-    // 富士山 2300~2760m 不规则锯齿雪舌过渡
-    if (p0.landmark?.id === 'lm_earth_mount_fuji' && realElevM >= 2280 && realElevM <= 2780 && p0.slopeDeg < 55) {
-      const chuteJag =
-        Math.sin(p0.theta * body.radiusM * 0.024) * 165 +
-        Math.cos(p0.theta * body.radiusM * 0.061 + 0.9) * 85;
-      const snowThreshold = 2560 + chuteJag;
-      if (realElevM >= snowThreshold) {
-        const w = Math.min(1, (realElevM - snowThreshold) / 75);
-        baseCol = lerpHexColor(baseCol, '#F4F8FB', w);
-        litCol = lerpHexColor(litCol, '#FFFFFF', w);
-        shadeCol = lerpHexColor(shadeCol, '#C9D6E3', w);
-      } else {
-        // 雪舌之间的火山熔岩沟槽露出深褐玄武火山岩
-        const rockW = Math.min(0.85, (snowThreshold - realElevM) / 95);
-        baseCol = lerpHexColor(baseCol, p0.biome.surfacePalette.base, rockW);
-        litCol = lerpHexColor(litCol, p0.biome.surfacePalette.lit, rockW);
-        shadeCol = lerpHexColor(shadeCol, p0.biome.surfacePalette.shade, rockW);
-      }
-    }
-
-    // 乌鲁鲁日出日落燃烧红橙霞光 (#E2683A, 08 文档 5.5 节)
-    if (p0.landmark?.id === 'lm_earth_uluru' && radialSunDot > -0.08 && radialSunDot < 0.28) {
-      const glowW = 1 - Math.abs(radialSunDot - 0.1) / 0.18;
-      litCol = lerpHexColor(litCol, '#E2683A', Math.max(0, glowW * 0.85));
-      baseCol = lerpHexColor(baseCol, '#E2683A', Math.max(0, glowW * 0.55));
-    }
-
-    let surfColor = baseCol;
-    if (slopeSunDot > 0.12) {
-      surfColor = lerpHexColor(baseCol, litCol, Math.min(1, (slopeSunDot - 0.12) * 1.15));
-    } else if (slopeSunDot < -0.04) {
-      surfColor = lerpHexColor(baseCol, shadeCol, Math.min(1, (-slopeSunDot - 0.04) * 1.35));
-    }
-
-    ctx.fillStyle = surfColor;
-    ctx.beginPath();
-    ctx.moveTo(p0.sx, p0.sy);
-    ctx.lineTo(p1.sx, p1.sy);
-    ctx.lineTo(p1.sx - p1.nx * crustThickM, p1.sy - p1.ny * crustThickM);
-    ctx.lineTo(p0.sx - p0.nx * crustThickM, p0.sy - p0.ny * crustThickM);
-    ctx.closePath();
-    ctx.fill();
-
-    // >60° 悬崖（及乌鲁鲁 80° 陡壁）竖向风化节理裂纹
     if ((p0.colors.isSteepCliff || p0.landmark?.id === 'lm_earth_uluru') && p0.slopeDeg > 52 && pxPerMeter > 0.35) {
-      ctx.strokeStyle = 'rgba(20, 18, 16, 0.44)';
-      ctx.lineWidth = 1.2 / pxPerMeter;
+      ctx.strokeStyle = 'rgba(180, 180, 180, 0.55)';
+      ctx.lineWidth = 1.1 / pxPerMeter;
       ctx.beginPath();
       ctx.moveTo(p0.sx, p0.sy);
       ctx.lineTo(p0.sx - p0.nx * crustThickM * 4.2, p0.sy - p0.ny * crustThickM * 4.2);
@@ -1848,6 +1817,21 @@ function renderLandmarksAndEasterEggsDecor(
           ctx.arc(110, -14, 7.5, Math.PI * 0.15, Math.PI * 0.85);
           ctx.stroke();
         });
+
+        // 赤道星港水平起降跑道（0.25° 处，长 1200m，带固定在地面上的跑道端头阈值标牌与每 24m 距离灯桩）
+        placeOnSurface(0.25, 0, () => {
+          ctx.strokeStyle = '#F2F2F2';
+          ctx.lineWidth = 0.22;
+          ctx.beginPath();
+          ctx.moveTo(-180, -0.18);
+          ctx.lineTo(920, -0.18);
+          for (let rx = -160; rx <= 900; rx += 24) {
+            const postH = rx % 120 === 0 ? 1.35 : 0.65;
+            ctx.moveTo(rx, 0);
+            ctx.lineTo(rx, -postH);
+          }
+          ctx.stroke();
+        }, 1.8);
         break;
       }
 

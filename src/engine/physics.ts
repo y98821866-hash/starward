@@ -1700,6 +1700,54 @@ function stepRigidBodySubstep(opts: {
   const rightX = Math.sin(v.angle);
   const rightY = -Math.cos(v.angle);
 
+  // 飞机稠密大气层电传俯仰/迎角包线保护（FBW Alpha & Pitch Protection）：
+  // 杜绝在低速跑道滑跑时按死拉杆被大推力矢量引擎直接往后翻筋斗倒栽葱，满杆自动维持在黄金爬升仰角与最大升力迎角
+  const pitchUpSteerSign = fwdX * ry - fwdY * rx;
+  if (
+    v.category === 'plane' &&
+    v.controllable &&
+    atmo.pressureAtm > 0.06 &&
+    Math.abs(opts.steerInput) >= 0.02 &&
+    Math.abs(pitchUpSteerSign) > 0.25
+  ) {
+    const sgn = pitchUpSteerSign >= 0 ? 1 : -1;
+    const pilotPitchCmd = opts.steerInput * sgn; // >0 为拉杆抬头，<0 为推杆低头
+    const sinPitch = Math.max(-1, Math.min(1, fwdX * rx + fwdY * ry));
+    const pitchRad = Math.asin(sinPitch);
+    const pitchRate = v.angularVel * sgn;
+    const velAngleNow = airSpeed > 12 ? Math.atan2(relVy, relVx) : v.angle;
+    const aoaUp = airSpeed > 12 ? wrapAnglePi(v.angle - velAngleNow) * sgn : 0;
+
+    if (pilotPitchCmd > 0) {
+      // 低速 (<35 m/s) 保持贴跑道低阻冲刺加速防止擦尾失速；达起飞速度后平滑放开至 ~27.5° 黄金爬升角，高空放宽至 65°+
+      const speedRamp = Math.max(0, Math.min(1, (airSpeed - 34) / 22));
+      const lowAltCeiling = 0.04 + speedRamp * 0.44; // 2.3° -> 27.5°
+      const highAltBonus = (1 - Math.min(1, atmo.pressureAtm)) * 0.68;
+      const maxPitch = lowAltCeiling + highAltBonus;
+      const pitchMargin = maxPitch - pitchRad;
+      const aoaMargin = airSpeed > 14 ? 0.36 - aoaUp : pitchMargin;
+      const margin = Math.min(pitchMargin, aoaMargin);
+      const maxAllowedRate = margin * 2.4;
+      const clampedPitchCmd = Math.min(
+        pilotPitchCmd,
+        Math.max(-0.65, (maxAllowedRate - pitchRate) * 2.2)
+      );
+      steerCmd = clampedPitchCmd * sgn;
+    } else if (pilotPitchCmd < 0) {
+      const minPitch = -0.44 - (1 - Math.min(1, atmo.pressureAtm)) * 0.55;
+      const pitchMarginDown = pitchRad - minPitch;
+      const aoaMarginDown = airSpeed > 14 ? 0.36 + aoaUp : pitchMarginDown;
+      const marginDown = Math.min(pitchMarginDown, aoaMarginDown);
+      const minAllowedRate = -marginDown * 2.4;
+      const clampedPitchCmd = Math.max(
+        pilotPitchCmd,
+        Math.min(0.65, (minAllowedRate - pitchRate) * 2.2)
+      );
+      steerCmd = clampedPitchCmd * sgn;
+    }
+    v.sasTargetAngle = v.angle;
+  }
+
   let forceNonGravX = 0;
   let forceNonGravY = 0;
   let torque = 0;
@@ -1992,16 +2040,22 @@ function stepRigidBodySubstep(opts: {
         forceNonGravX += liftWorldX;
         forceNonGravY += liftWorldY;
 
-        // 升力在船体横向 (+right) 的投影对质心后移气动中心产生风标恢复力矩，确保满杆拉起自然稳定在 ~24° 最佳爬升迎角
+        // 升力在船体横向 (+right) 的投影对质心后移气动中心产生风标恢复力矩（大迎角 >20° 时自动增强风标安定性防止低空翻筋斗失速，满杆自然配平在 ~22° 黄金爬升角！）
         const liftLocalRight = liftWorldX * rightX + liftWorldY * rightY;
-        const aeroArmY = isMainAeroPlane ? Math.min(p.localY, -0.55) : p.localY;
-        const momentGain = isMainAeroPlane ? 0.62 : 0.28;
+        const aeroArmY = isMainAeroPlane
+          ? p.localY > 0.5
+            ? Math.min(0.18, p.localY * 0.05)
+            : Math.min(p.localY, -0.5)
+          : p.localY;
+        const highAlphaStab =
+          isMainAeroPlane && Math.abs(aoa) > 0.32 ? 1 + (Math.abs(aoa) - 0.32) * 3.8 : 1;
+        const momentGain = (isMainAeroPlane ? 0.44 : 0.28) * highAlphaStab;
         torque += -aeroArmY * liftLocalRight * momentGain;
       }
 
       if (def.capabilities.controlSurfaceDeflectionDeg) {
-        const armFactor = Math.max(1.2, Math.abs(p.localY));
-        controlAuth += (def.capabilities.wingAreaM2 ?? 1.2) * armFactor * (v.category === 'plane' ? 2.4 : 1.6);
+        const armFactor = Math.max(1.25, Math.abs(p.localY));
+        controlAuth += (def.capabilities.wingAreaM2 ?? 1.2) * armFactor * (v.category === 'plane' ? 2.5 : 1.6);
       }
     }
 
@@ -2018,10 +2072,10 @@ function stepRigidBodySubstep(opts: {
     }
 
     if (controlAuth > 0) {
-      torque += steerCmd * dynPressPa * controlAuth * 0.45;
+      torque += steerCmd * dynPressPa * controlAuth * (v.category === 'plane' ? 0.54 : 0.45);
     }
-    // 气动自然风标与角速度阻尼
-    torque -= v.angularVel * dynPressPa * maxWidthM * 0.8;
+    // 气动自然风标与角速度阻尼（飞机具有更强俯仰阻尼，手感柔和跟手不发飘）
+    torque -= v.angularVel * dynPressPa * maxWidthM * (v.category === 'plane' ? 2.2 : 0.8);
 
     aeroHeatFluxKW = 1.6e-7 * Math.sqrt(atmo.densityKgM3) * Math.pow(airSpeed, 3);
     if (aeroHeatFluxKW > 0.5) {
@@ -2214,16 +2268,16 @@ function stepRigidBodySubstep(opts: {
         );
       });
 
-      // 有起落架时主要校验垂直下沉速度与轮胎最大滑跑速度，无起落架时校验总相对速度
-      const impactSpeed = hasDeployedWheels
-        ? Math.max(verticalDownSpeed, totalRelSpeed * 0.25)
-        : totalRelSpeed;
-
-      // 找出沿星球径向向下最靠近地面的接触零件与最大耐撞击速度
+      // 有已放下航空起落架且机身顺应跑道滑跑时，冲击载荷取决于法向垂直下沉速度（绝不把平地高速滑跑误判为撞地爆炸！）；大俯仰栽地或无起落架时校验总速度
       const nFwdX = Math.cos(v.angle);
       const nFwdY = Math.sin(v.angle);
       const nRightX = Math.sin(v.angle);
       const nRightY = -Math.cos(v.angle);
+      const noseIntoGround = Math.abs(nFwdX * downX + nFwdY * downY) > 0.72;
+      const impactSpeed =
+        hasDeployedWheels && !noseIntoGround ? verticalDownSpeed : totalRelSpeed;
+
+      // 找出沿星球径向向下最靠近地面的接触零件与最大耐撞击速度
       const dLocX = nRightX * downX + nRightY * downY;
       const dLocY = nFwdX * downX + nFwdY * downY;
 
@@ -2309,7 +2363,7 @@ function stepRigidBodySubstep(opts: {
             v.vy -= (curRelY / curSpd) * decel;
           }
         }
-        v.angularVel *= 0.92;
+        v.angularVel *= Math.exp(-1.1 * dt);
       } else {
         // 安全着陆或溅落！自动切除已打开的降落伞并停稳
         for (const p of v.parts) {
