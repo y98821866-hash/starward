@@ -20,6 +20,7 @@ import { getEasterEggPositionInBodyFrame, sampleTerrainElevationM } from '../dat
 import { formatDistance } from '../utils/format';
 import { renderStarfield } from './fxRenderer';
 import { hexToRgba } from './shading';
+import { renderPlanetDiscInteriorArt } from './planetDiscArt';
 
 export interface MapCameraState {
   /** 聚焦的天体 ID（若为 null 则聚焦当前飞船世界位置） */
@@ -187,27 +188,27 @@ export function renderOrbitalMap(
       ctx.fill();
     }
 
-    // 土星环示意
+    // 行星环后半圈（位于星球圆盘背面，按真实 rings.tiltDeg 倾斜）
+    const ringTiltRad = b.rings ? -(b.rings.tiltDeg * Math.PI) / 180 : 0;
     if (b.rings && drawR > 6) {
       ctx.save();
       ctx.translate(sx, sy);
-      ctx.rotate(-0.18);
-      ctx.scale(1, 0.3);
-      ctx.strokeStyle = hexToRgba(b.rings.colors[1], 0.65);
-      ctx.lineWidth = Math.max(1.5, drawR * 0.35);
+      ctx.rotate(ringTiltRad);
+      ctx.scale(1, 0.28);
+      ctx.strokeStyle = hexToRgba(b.rings.colors[1] ?? b.rings.colors[0], 0.65);
+      ctx.lineWidth = Math.max(1.5, drawR * 0.32);
       ctx.beginPath();
-      ctx.arc(0, 0, drawR * 1.85, 0, Math.PI * 2);
+      ctx.arc(0, 0, drawR * 1.85, Math.PI, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
 
-    // 星球本体圆盘
+    // 星球本体圆盘 + 放大时的 3D 七大洲海岸线地球仪与各行星专属黑白天文线稿
     ctx.fillStyle = b.themeColor;
     ctx.beginPath();
     ctx.arc(sx, sy, drawR, 0, Math.PI * 2);
     ctx.fill();
 
-    // 晨昏线半圆压暗（非太阳天体）
     if (b.kind !== 'star' && drawR >= 6) {
       const sunAngle = Math.atan2(-bPos.y, -bPos.x); // 指向太阳(0,0)的世界角
       const screenSunAngle = -sunAngle;
@@ -215,11 +216,38 @@ export function renderOrbitalMap(
       ctx.beginPath();
       ctx.arc(sx, sy, drawR, 0, Math.PI * 2);
       ctx.clip();
-      ctx.fillStyle = 'rgba(4, 8, 18, 0.64)';
+      if (drawR >= 18) {
+        ctx.translate(sx, sy);
+        renderPlanetDiscInteriorArt(ctx, {
+          body: b,
+          R: drawR,
+          sunAngleScreenRad: screenSunAngle,
+          upScreenAngleRad: -Math.PI * 0.5,
+          timeSec: utSec * 0.15,
+          drawClouds: drawR >= 38,
+        });
+      } else {
+        // 小图标星球晨昏压暗 (alpha < 0.34 不触发轮廓描边竖切线)
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+        ctx.beginPath();
+        ctx.arc(sx, sy, drawR + 1, screenSunAngle + Math.PI / 2, screenSunAngle + (Math.PI * 3) / 2);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // 行星环前半圈（跨过星球正面，遮挡正确）
+    if (b.rings && drawR > 6) {
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(ringTiltRad);
+      ctx.scale(1, 0.28);
+      ctx.strokeStyle = hexToRgba(b.rings.colors[1] ?? b.rings.colors[0], 0.72);
+      ctx.lineWidth = Math.max(1.5, drawR * 0.32);
       ctx.beginPath();
-      ctx.arc(sx, sy, drawR + 1, screenSunAngle + Math.PI / 2, screenSunAngle + (Math.PI * 3) / 2);
-      ctx.closePath();
-      ctx.fill();
+      ctx.arc(0, 0, drawR * 1.85, 0, Math.PI);
+      ctx.stroke();
       ctx.restore();
     }
 

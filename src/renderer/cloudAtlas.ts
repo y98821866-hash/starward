@@ -1,38 +1,51 @@
 /**
- * 真实气象体积云与湍流烟云程序化图集生成器（Procedural Volumetric Cloud & Smoke Atlas）
+ * 纯白疏密点画气象云与湍流烟云图集生成器（White Stipple / Pointillist Cloud & Smoke Atlas）
  *
- * 核心物理与美术建模：
- *  1. 256×256 高采样无缝周期低频噪声场（4 周期三次样条梯度噪声 + 多尺度反转 Worley 圆润云泡场），
- *     彻底杜绝高频砂砾噪点，保证每一团云泡边缘都是圆润自然的花椰菜弧线与丝滑雾缕；
- *  2. 内部三维云泡浮雕法线光照（3D Billowing Lobe Normal Relief）+ 宏观 Beer-Lambert 光程自阴影：
- *     不仅云冠外缘有银白透光边，云体内部也浮现出层层叠叠、前亮后暗的立体对流云泡簇，彻底告别扁平灰纸片；
- *  3. 四类真实气象云属 + 无缝翻滚浓烟团：
- *     - cumulus（积云/浓积云）：非对称迎风高耸主云塔 + 顺风绵延台地副云簇 + 露点凝结平缓暗底；
- *     - stratocumulus（层积云）：横向交错起伏的波状层云辊席与透光云隙；
- *     - altocumulus（高积云）：成群结队、每朵独立受光的圆润瓦块/鱼鳞状小云絮群（Mackerel Sky）；
- *     - cirrus（钩卷云/毛卷云）：高空急流流线场拉出的丝绸羽毛状长冰晶纤维束与上翘冰晶钩头；
- *     - smokePuff（湍流浓烟团）：中心饱满、左上迎光右下沉稳的花瓣状涡旋烟团，多团叠加无缝融合成翻滚烟柱。
+ * 严格契合全游戏「纯黑底 + 纯白线/点」视觉规范：
+ *  1. 绝不使用半透明灰雾涂抹——云朵与烟团完全由【纯白色 (#FFFFFF) 清脆细点】通过不同空间疏密度（Stipple Density）与细微点径层次构成；
+ *  2. 形态与体积受光由真实气象物理场驱动：
+ *     - cumulus（积云/浓积云）：非对称高耸对流云塔 + 伴生碎云絮 + 露点凝结平直云底，云冠迎光处白点密集簇拥如雪，云腰过渡自然，平底暗部白点稀疏深邃；
+ *     - stratocumulus（层积云）：连绵波状宽幅云席与透光云隙；
+ *     - altocumulus（高积云）：成群排列、每块独立受光的圆润鱼鳞/瓦块状小云絮群；
+ *     - cirrus（钩卷云/毛卷云）：高空急流风切变拉出的丝绸羽毛状弯曲点丝束；
+ *     - smokePuff（湍流尾烟云团）：无硬币边的高斯花瓣涡旋散点烟团；
+ *  3. 浓云核心内置纯黑遮挡通道 (RGB=0)，在黑底上完全隐形零灰雾，同时真实遮挡云朵背后的繁星、远山与后层云点；
+ *  4. 每朵云预烘焙 Small / Medium / Large 三档屏幕像素级 Mipmap 点阵，渲染时按实时屏幕像素宽度 1:1 自动选档，
+ *     确保无论远望还是近距穿云，每一颗白点都保持 ~1.1~1.6 px 的清脆颗粒感，绝不放大成大圆饼或缩小糊成灰块。
  */
 
 export type CloudGenus = 'cumulus' | 'stratocumulus' | 'altocumulus' | 'cirrus';
 
-export interface CloudSpritePair {
+export interface CloudMipPair {
   width: number;
   height: number;
   day: HTMLCanvasElement;
   night: HTMLCanvasElement;
 }
 
-export interface SmokeSpriteSet {
+export interface CloudSpriteMips {
+  genus: CloudGenus;
+  saltBase: number;
+  widths: [number, number, number];
+  aspect: number;
+  field: CloudLightingField;
+  /** 按需懒烘焙缓存：Small (~180px), Medium (~352px), Large (~660px) */
+  mips: [CloudMipPair | null, CloudMipPair | null, CloudMipPair | null];
+  getMip: (mipIdx: 0 | 1 | 2) => CloudMipPair;
+}
+
+export interface SmokeMipEntry {
   size: number;
-  bright: HTMLCanvasElement;
-  dark: HTMLCanvasElement;
-  /** 5 档连续灰度体积烟团 (0: 爆炸炭黑浓烟 -> 4: 高热洁白蒸汽烟)，平滑交叉混合零跳变 */
   levels: HTMLCanvasElement[];
 }
 
+export interface SmokeSpriteSet {
+  /** 按需懒烘焙 3 档屏幕尺寸 Mip: [80px, 168px, 340px] */
+  getMip: (mipIdx: 0 | 1 | 2) => SmokeMipEntry;
+}
+
 interface CloudAtlasCache {
-  clouds: Record<CloudGenus, CloudSpritePair[]>;
+  clouds: Record<CloudGenus, CloudSpriteMips[]>;
   smokePuffs: SmokeSpriteSet[];
 }
 
@@ -63,10 +76,17 @@ function mulberry32(seed: number): () => number {
   };
 }
 
+/** 快速确定性二维整数哈希 -> [0, 1) 浮点数，用于无网格伪影的蓝噪声点位抖动与落点抽样 */
+function hash2D(ix: number, iy: number, salt: number): number {
+  let h = Math.imul(ix, 374761393) ^ Math.imul(iy, 668265263) ^ Math.imul(salt, 1442695041);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
 interface NoiseTables {
   perlin: Float32Array;
-  worleyMacro: Float32Array; // 5x5 大尺度圆润对流云泡
-  worleyMed: Float32Array;   // 9x9 中尺度花椰菜云瓣
+  worleyMacro: Float32Array;
+  worleyMed: Float32Array;
 }
 
 let noiseTables: NoiseTables | null = null;
@@ -145,7 +165,6 @@ function buildPeriodicWorley(rng: () => number, cells: number): Float32Array {
           if (d2 < minDist2) minDist2 = d2;
         }
       }
-      // 球冠剖面 sqrt(max(0, 1 - r^2)) 赋予每个细胞真正饱满的半球云泡体积，而非尖锥！
       const rNorm = Math.min(1, Math.sqrt(minDist2) * 0.92);
       out[y * GRID + x] = Math.sqrt(Math.max(0, 1 - rNorm * rNorm));
     }
@@ -157,7 +176,7 @@ function getNoiseTables(): NoiseTables {
   if (noiseTables) return noiseTables;
   const rng = mulberry32(0x51a7c10d);
   noiseTables = {
-    perlin: buildPeriodicPerlin(rng, 4), // 低基础频率 (4 周期 / 256px = 每周期 64px)，超丝滑无砂砾感！
+    perlin: buildPeriodicPerlin(rng, 4),
     worleyMacro: buildPeriodicWorley(rng, 5),
     worleyMed: buildPeriodicWorley(rng, 9),
   };
@@ -218,7 +237,6 @@ interface Lobe {
 }
 
 function buildCumulusLobes(variantIdx: number, rng: () => number): Lobe[] {
-  // 4 种极具自然不对称动势的真实积云构型 + 微脱离伴生碎云絮 (Fractus wisps)
   if (variantIdx % 4 === 0) {
     return [
       { cx: -0.24, cy: -0.26, rx: 0.33, ry: 0.54, weight: 1.08 },
@@ -227,8 +245,8 @@ function buildCumulusLobes(variantIdx: number, rng: () => number): Lobe[] {
       { cx: 0.14, cy: -0.05, rx: 0.35, ry: 0.43, weight: 0.94 },
       { cx: 0.42, cy: 0.11, rx: 0.36, ry: 0.33, weight: 0.86 },
       { cx: 0.66, cy: 0.24, rx: 0.25, ry: 0.2, weight: 0.68 },
-      { cx: -0.72, cy: 0.24, rx: 0.2, ry: 0.16, weight: 0.52 }, // 左侧伴生碎云絮
-      { cx: 0.54, cy: -0.22, rx: 0.17, ry: 0.15, weight: 0.48 }, // 右上飘散小云絮
+      { cx: -0.72, cy: 0.24, rx: 0.2, ry: 0.16, weight: 0.52 },
+      { cx: 0.54, cy: -0.22, rx: 0.17, ry: 0.15, weight: 0.48 },
       { cx: -0.02, cy: 0.24, rx: 0.74, ry: 0.25, weight: 0.88 },
     ];
   }
@@ -267,12 +285,19 @@ function buildCumulusLobes(variantIdx: number, rng: () => number): Lobe[] {
   ];
 }
 
-function bakeCloudSpritePair(
-  width: number,
-  height: number,
+interface CloudLightingField {
+  fw: number;
+  fh: number;
+  density: Float32Array;
+  bright: Float32Array; // 0~1 受光明度（决定白点疏密度）
+}
+
+function buildCloudLightingField(
   genus: CloudGenus,
-  variantIdx: number
-): CloudSpritePair {
+  variantIdx: number,
+  fw: number,
+  fh: number
+): CloudLightingField {
   const tbl = getNoiseTables();
   const rng = mulberry32(0x9e3779b9 ^ (variantIdx * 7919 + genus.charCodeAt(0) * 313));
   const offU = rng() * 5;
@@ -285,7 +310,6 @@ function bakeCloudSpritePair(
     const count = 8;
     for (let i = 0; i < count; i++) {
       const t = (i / (count - 1)) * 2 - 1;
-      // 成排波状云辊，中间偶留呼吸感云隙
       const gapDip = i === 3 && variantIdx === 1 ? 0.62 : 1.0;
       lobes.push({
         cx: t * 0.74 + (rng() - 0.5) * 0.07,
@@ -297,15 +321,14 @@ function bakeCloudSpritePair(
     }
   }
 
-  const density = new Float32Array(width * height);
-  // 额外记录三维云泡高度场 relief(x, y)，用于计算云朵肚子内部层层叠叠的前景云泡三维球面受光！
-  const reliefField = new Float32Array(width * height);
+  const density = new Float32Array(fw * fh);
+  const reliefField = new Float32Array(fw * fh);
 
-  for (let py = 0; py < height; py++) {
-    const v = (py / (height - 1)) * 2 - 1; // -1 顶 -> +1 底
-    for (let px = 0; px < width; px++) {
-      const u = (px / (width - 1)) * 2 - 1; // -1 左 -> +1 右
-      const idx = py * width + px;
+  for (let py = 0; py < fh; py++) {
+    const v = (py / (fh - 1)) * 2 - 1;
+    for (let px = 0; px < fw; px++) {
+      const u = (px / (fw - 1)) * 2 - 1;
+      const idx = py * fw + px;
       let rho = 0;
       let relief = 0;
 
@@ -332,7 +355,6 @@ function bakeCloudSpritePair(
         }
         field = clamp(field * 0.82, 0, 1.22);
 
-        // 平缓微起伏露点凝结高度底面
         const baseWave = (fbmPerlin(tbl, nu * 1.1, offV, 2) - 0.5) * 0.1;
         const baseLine = (genus === 'cumulus' ? 0.45 : 0.4) + baseWave;
         const baseMask = 1 - smoothstep(baseLine - 0.1, baseLine + 0.2, v);
@@ -341,25 +363,21 @@ function bakeCloudSpritePair(
         const env = field * baseMask * edgeFade;
         if (env > 0.008) {
           relief = billowingRelief(tbl, nu + warpX * 0.65, nv + warpY * 0.65);
-          // 中高频花椰菜圆瓣雕刻场：让外轮廓呈现出清晰的团簇状花椰菜圆弧与局部飘散碎絮，而非光滑模糊橡皮泥边！
           const edgeCauliflower =
             sampleTable(tbl.worleyMed, nu * 1.45 + warpX * 0.8, nv * 1.45 + warpY * 0.8) * 0.58 +
             sampleTable(tbl.worleyMed, nu * 2.7 - warpY * 0.6, nv * 2.7 + warpX * 0.6) * 0.24 +
             fbmPerlin(tbl, nu * 2.9, nv * 2.9, 3) * 0.18;
           const erode = genus === 'cumulus' ? 0.58 : 0.6;
           const carved = (env - (1 - edgeCauliflower) * erode) / (1 - erode * 0.55);
-          // 云顶对流边缘凝实清晰 (sharpness 0.52)，云底与下风边缘渐柔 (0.82)
           const topSharp = 0.48 + 0.34 * clamp((v + 0.5) * 0.8, 0, 1);
           rho = smoothstep(0.04, topSharp, carved);
         }
       } else if (genus === 'altocumulus') {
-        // 真实鱼鳞云 / 瓦块状高积云群（Mackerel Sky）：每颗细胞是一朵直径 ~28px 的圆润独立小云絮，成排分布！
         const nu = u * 0.75 + offU;
         const nv = v * 0.52 + offV;
         const warpX = (fbmPerlin(tbl, nu * 0.8, nv * 0.8, 2) - 0.5) * 0.16;
         const warpY = (fbmPerlin(tbl, nu * 0.8 + 1.9, nv * 0.8 + 3.1, 2) - 0.5) * 0.16;
 
-        // 群落大包络（自然不规则云群轮廓，而非硬椭圆）
         const flockNoise = fbmPerlin(tbl, nu * 0.7, nv * 0.7, 3);
         const radDist = Math.hypot(u * 0.92 + warpX * 0.8, v * 1.08 + warpY * 0.8);
         const flockEnv =
@@ -372,46 +390,39 @@ function bakeCloudSpritePair(
           const cellSub = sampleTable(tbl.worleyMed, nu * 1.5 + warpX, nv * 1.5 + warpY);
           const softFbm = fbmPerlin(tbl, nu * 1.8, nv * 1.8, 3);
           relief = cellMajor * 0.62 + cellSub * 0.23 + softFbm * 0.15;
-          // 细胞间隙自然透出黑色夜空，形成成群排列的圆润鱼鳞云块！
           rho = smoothstep(0.34, 0.78, relief * (0.35 + 0.65 * flockEnv)) * flockEnv * 0.92;
         }
       } else {
-        // 真实高空羽毛卷云 / 钩卷云（Cirrus Uncinus / Fibratus）：丝绸般连贯弯曲的长冰晶纤维束！
         const bendDir = variantIdx % 2 === 0 ? 1 : -1;
-        // 顺高空急流风切变的优雅弧形流线坐标
         const streamBend = 0.24 * Math.sin(u * 1.9 + offU) + bendDir * 0.18 * u * u;
         const vLocal = v - streamBend;
-        // 抛物线冰晶沉降拖尾剪切：越往下沉被风吹得越远
         const fallShear = bendDir * 0.48 * Math.pow(clamp((vLocal + 0.55) * 0.75, 0, 1.4), 1.7);
         const su = u + fallShear;
 
-        // 极低横向频率 + 适中纵向频率 = 丝滑修长的羽毛长纤维（彻底告别砂砾点！）
         const fu = su * 0.26 + offU;
         const fv = vLocal * 1.45 + offV;
         const flowWarp = (fbmPerlin(tbl, fu * 1.2, fv * 0.45, 3) - 0.5) * 0.32;
 
-        // 脊状丝缕函数 (Ridged silky strands)
         const s1 = 1 - Math.abs(2 * sampleTable(tbl.perlin, fu, fv + flowWarp) - 1);
         const s2 = 1 - Math.abs(2 * sampleTable(tbl.perlin, fu * 1.85 + 0.31, fv * 1.9 + flowWarp * 1.4) - 1);
-        const strands = Math.pow(s1, 1.55) * 0.64 + Math.pow(s2, 1.75) * 0.36;
+        // 强化卷云纤维脊与黑夜留白沟槽对比，呈现出丝丝分明的羽毛拉丝质感
+        const strands = Math.pow(s1, 2.35) * 0.66 + Math.pow(s2, 2.55) * 0.34;
 
-        // 钩卷云上翘冰晶母云簇头 (Uncinus hook tuft)
         const hookU = (u + bendDir * 0.44) * 2.2;
         const hookV = (vLocal + 0.2) * 2.6;
-        const hookTuft = Math.exp(-(hookU * hookU + hookV * hookV)) * 0.54;
+        const hookTuft = Math.exp(-(hookU * hookU + hookV * hookV)) * 0.48;
 
-        // 每缕冰晶纤维具有各自不同的起止长度，彻底消除左右两端齐刷刷的排笔切口！
         const tipStagger = (sampleTable(tbl.perlin, offU + 0.4, fv * 0.85) - 0.5) * 0.46;
         const staggeredAbsU = Math.abs(u + tipStagger);
         const ribbonMask =
-          Math.exp(-Math.pow(vLocal * 2.25, 2)) *
+          Math.exp(-Math.pow(vLocal * 2.35, 2)) *
           smoothstep(0.98, 0.42, staggeredAbsU) *
           smoothstep(1.0, 0.86, Math.abs(u)) *
           smoothstep(1.0, 0.78, Math.abs(v));
 
         relief = strands;
-        const raw = ribbonMask * (strands * 0.94 + hookTuft);
-        rho = smoothstep(0.18, 0.74, raw) * 0.84;
+        const raw = ribbonMask * (strands * 0.96 + hookTuft);
+        rho = smoothstep(0.22, 0.72, raw) * 0.9;
       }
 
       density[idx] = rho;
@@ -419,117 +430,262 @@ function bakeCloudSpritePair(
     }
   }
 
-  // 第二遍：宏观 Beer-Lambert 光程透射 + 内部三维云泡表面法线受光（3D Lobe Relief Shading）！
-  const dayCanvas = document.createElement('canvas');
-  dayCanvas.width = width;
-  dayCanvas.height = height;
-  const nightCanvas = document.createElement('canvas');
-  nightCanvas.width = width;
-  nightCanvas.height = height;
-
-  const dayCtx = dayCanvas.getContext('2d')!;
-  const nightCtx = nightCanvas.getContext('2d')!;
-  const dayImg = dayCtx.createImageData(width, height);
-  const nightImg = nightCtx.createImageData(width, height);
-  const dData = dayImg.data;
-  const nData = nightImg.data;
-
-  // 太阳默认从左上方照射 (-0.68, -0.73)
-  const raySteps = [3, 7, 13, 22, 34, 48];
+  const bright = new Float32Array(fw * fh);
+  const raySteps = [2, 5, 10, 17, 26, 38];
   const ldx = -0.68;
   const ldy = -0.73;
 
-  for (let py = 0; py < height; py++) {
-    const heightRatio = 1 - py / Math.max(1, height - 1);
-    for (let px = 0; px < width; px++) {
-      const idx = py * width + px;
+  for (let py = 0; py < fh; py++) {
+    const heightRatio = 1 - py / Math.max(1, fh - 1);
+    for (let px = 0; px < fw; px++) {
+      const idx = py * fw + px;
       const rho = density[idx];
       if (rho <= 0.004) continue;
 
-      // 1) 宏观云体自阴影光程积分
       let opticalDepth = 0;
       for (let s = 0; s < raySteps.length; s++) {
         const dist = raySteps[s];
         const sx = Math.round(px + ldx * dist);
         const sy = Math.round(py + ldy * dist);
-        if (sx >= 0 && sx < width && sy >= 0 && sy < height) {
-          opticalDepth += density[sy * width + sx] * (0.11 + s * 0.035);
+        if (sx >= 0 && sx < fw && sy >= 0 && sy < fh) {
+          opticalDepth += density[sy * fw + sx] * (0.12 + s * 0.036);
         }
       }
 
-      // 2) 云体肚子内部三维云泡球面浮雕法线受光（消除内部死灰平涂，雕出层层叠叠的前景亮白翻滚云团！）
       const xPrev = Math.max(0, px - 2);
-      const xNext = Math.min(width - 1, px + 2);
+      const xNext = Math.min(fw - 1, px + 2);
       const yPrev = Math.max(0, py - 2);
-      const yNext = Math.min(height - 1, py + 2);
-      const dRdx = (reliefField[py * width + xNext] - reliefField[py * width + xPrev]) * 2.4;
-      const dRdy = (reliefField[yNext * width + px] - reliefField[yPrev * width + px]) * 2.4;
-      // 表面法线 N = (-dRdx, -dRdy, 0.55) 与左上前向太阳光 L = (-ldx_out, -ldy_out, 0.62) = (+0.54, +0.58, 0.61) 点积 -> 等等：
-      // 屏幕坐标 px 向右增大、py 向下增大；太阳在左上方，即外法线指向左上方 (-0.54, -0.58, +0.61) 时迎光！
-      // 当云泡左上方坡面时，relief 往右下方增大 (dRdx > 0, dRdy > 0)，所以外法线 (-dRdx, -dRdy) 指向左上方 -> -dRdx*(-0.54) + -dRdy*(-0.58) = +0.54*dRdx + 0.58*dRdy > 0！
+      const yNext = Math.min(fh - 1, py + 2);
+      const dRdx = (reliefField[py * fw + xNext] - reliefField[py * fw + xPrev]) * 2.4;
+      const dRdy = (reliefField[yNext * fw + px] - reliefField[yPrev * fw + px]) * 2.4;
       const nx = -dRdx;
       const ny = -dRdy;
       const nz = 0.58;
       const nLen = Math.hypot(nx, ny, nz);
       const lobeNdotL = clamp((nx * -0.54 + ny * -0.58 + nz * 0.61) / nLen, 0, 1);
 
-      const beerPrimary = Math.exp(-2.65 * opticalDepth);
-      const beerMulti = 0.42 * Math.exp(-0.72 * opticalDepth);
+      const beerPrimary = Math.exp(-2.7 * opticalDepth);
+      const beerMulti = 0.38 * Math.exp(-0.75 * opticalDepth);
       const macroTrans = Math.max(beerPrimary, beerMulti);
-      const silverRim = Math.exp(-opticalDepth * 3.8) * (1 - rho * 0.35) * 0.24;
+      const silverRim = Math.exp(-opticalDepth * 3.8) * (1 - rho * 0.35) * 0.25;
+      const baseDarken = smoothstep(0.05, 0.5, heightRatio);
 
-      // 增强安塞尔·亚当斯式黑白风光摄影动态对比：迎光云冠纯净银白 (0.98)，背光褶皱深邃立体，平底凝重炭灰 (0.16~0.28)！
-      const baseDarken = smoothstep(0.05, 0.48, heightRatio);
-      const skyAmbient = 0.12 + 0.16 * baseDarken;
-
-      let lumDay: number;
       if (genus === 'cirrus') {
-        lumDay = clamp(0.74 + 0.26 * (macroTrans * 0.6 + lobeNdotL * 0.4), 0, 1);
+        bright[idx] = clamp(0.45 + 0.55 * (macroTrans * 0.6 + lobeNdotL * 0.4), 0, 1);
       } else {
         const lobeContrast = Math.pow(lobeNdotL, 1.35);
-        const directLit = (macroTrans * 0.54 + lobeContrast * 0.46) * (0.32 + 0.68 * baseDarken);
-        lumDay = clamp(skyAmbient + directLit * 0.76 + silverRim, 0.13, 0.99);
+        const directLit = (macroTrans * 0.54 + lobeContrast * 0.46) * (0.22 + 0.78 * baseDarken);
+        bright[idx] = clamp(0.04 + 0.14 * baseDarken + directLit * 0.82 + silverRim, 0.04, 1);
       }
-
-      const lumNight =
-        genus === 'cirrus'
-          ? clamp(0.22 + 0.16 * macroTrans, 0, 0.42)
-          : clamp(0.05 + baseDarken * 0.08 + (macroTrans * 0.6 + lobeNdotL * 0.4) * 0.21, 0.04, 0.35);
-
-      const alpha =
-        genus === 'cirrus'
-          ? clamp(Math.pow(rho, 1.05) * 0.86, 0, 0.84)
-          : clamp(Math.pow(rho, 0.85) * 0.94, 0, 0.95);
-
-      const gDay = Math.round(lumDay * 255);
-      const gNight = Math.round(lumNight * 255);
-      const aByte = Math.round(alpha * 255);
-      const p4 = idx * 4;
-
-      dData[p4] = gDay;
-      dData[p4 + 1] = gDay;
-      dData[p4 + 2] = gDay;
-      dData[p4 + 3] = aByte;
-
-      nData[p4] = gNight;
-      nData[p4 + 1] = gNight;
-      nData[p4 + 2] = gNight;
-      nData[p4 + 3] = aByte;
     }
   }
 
-  dayCtx.putImageData(dayImg, 0, 0);
-  nightCtx.putImageData(nightImg, 0, 0);
-  return { width, height, day: dayCanvas, night: nightCanvas };
+  return { fw, fh, density, bright };
 }
 
-function bakeSmokePuffSprite(size: number, variantIdx: number): SmokeSpriteSet {
+function sampleFieldBilinear(arr: Float32Array, fw: number, fh: number, nx: number, ny: number): number {
+  const gx = clamp(nx, 0, 1) * (fw - 1);
+  const gy = clamp(ny, 0, 1) * (fh - 1);
+  const x0 = Math.floor(gx);
+  const y0 = Math.floor(gy);
+  const x1 = Math.min(fw - 1, x0 + 1);
+  const y1 = Math.min(fh - 1, y0 + 1);
+  const fx = gx - x0;
+  const fy = gy - y0;
+  const v00 = arr[y0 * fw + x0];
+  const v10 = arr[y0 * fw + x1];
+  const v01 = arr[y1 * fw + x0];
+  const v11 = arr[y1 * fw + x1];
+  return (v00 + (v10 - v00) * fx) * (1 - fy) + (v01 + (v11 - v01) * fx) * fy;
+}
+
+/** 在纯白点覆盖缓冲 whiteDotAlpha 上盖下一颗抗锯齿清脆纯白圆点 */
+function stampCrispWhiteDot(
+  whiteBuf: Float32Array,
+  w: number,
+  h: number,
+  cx: number,
+  cy: number,
+  radius: number,
+  peakAlpha = 0.96
+): void {
+  const rOuter = radius + 0.52;
+  const x0 = Math.max(0, Math.floor(cx - rOuter));
+  const x1 = Math.min(w - 1, Math.ceil(cx + rOuter));
+  const y0 = Math.max(0, Math.floor(cy - rOuter));
+  const y1 = Math.min(h - 1, Math.ceil(cy + rOuter));
+  const rInner = Math.max(0, radius - 0.45);
+
+  for (let py = y0; py <= y1; py++) {
+    const dy = py - cy;
+    for (let px = x0; px <= x1; px++) {
+      const d = Math.hypot(px - cx, dy);
+      if (d >= rOuter) continue;
+      const cov = d <= rInner ? 1 : (rOuter - d) / Math.max(1e-4, rOuter - rInner);
+      const a = cov * peakAlpha;
+      const idx = py * w + px;
+      if (a > whiteBuf[idx]) whiteBuf[idx] = a;
+    }
+  }
+}
+
+/**
+ * 将纯白散点缓冲 (RGB=255) 与浓云内部纯黑遮星层 (RGB=0) 按精确 Porter-Duff source-over 合成写入 Canvas：
+ * 黑底上无灰雾（背景保持 100% 纯黑，仅见不同密度的清脆纯白点），同时浓云核心能自然遮挡后方星星与远山白线！
+ */
+function composeStippleToCanvas(
+  w: number,
+  h: number,
+  whiteDotAlpha: Float32Array,
+  blackOccBase: Float32Array | null,
+  occScale = 1.0
+): HTMLCanvasElement {
+  const cv = document.createElement('canvas');
+  cv.width = w;
+  cv.height = h;
+  const ctx = cv.getContext('2d')!;
+  const img = ctx.createImageData(w, h);
+  const data = img.data;
+  const len = w * h;
+
+  for (let i = 0; i < len; i++) {
+    const aDot = whiteDotAlpha[i];
+    const aOcc = blackOccBase ? blackOccBase[i] * occScale : 0;
+    const aOut = aDot + aOcc * (1 - aDot);
+    if (aOut <= 0.003) continue;
+    const gray = Math.min(255, Math.round((255 * aDot) / aOut));
+    const p4 = i * 4;
+    data[p4] = gray;
+    data[p4 + 1] = gray;
+    data[p4 + 2] = gray;
+    data[p4 + 3] = Math.min(255, Math.round(aOut * 255));
+  }
+
+  ctx.putImageData(img, 0, 0);
+  return cv;
+}
+
+function renderCloudMipFromField(
+  field: CloudLightingField,
+  genus: CloudGenus,
+  w: number,
+  h: number,
+  salt: number
+): CloudMipPair {
+  const occBuf = genus === 'cirrus' ? null : new Float32Array(w * h);
+  if (occBuf) {
+    for (let py = 0; py < h; py++) {
+      const ny = py / Math.max(1, h - 1);
+      for (let px = 0; px < w; px++) {
+        const nx = px / Math.max(1, w - 1);
+        const rho = sampleFieldBilinear(field.density, field.fw, field.fh, nx, ny);
+        if (rho > 0.18) {
+          occBuf[py * w + px] = smoothstep(0.18, 0.78, rho) * 0.86;
+        }
+      }
+    }
+  }
+
+  const dayDots = new Float32Array(w * h);
+  const nightDots = new Float32Array(w * h);
+
+  // 抖动六角蜂窝蓝噪声晶格：无横平竖直网格纹，点间距恒定契合屏幕像素尺度
+  const cellStep = genus === 'cirrus' ? 2.25 : 2.55;
+  const rowStep = cellStep * 0.8660254;
+  const rows = Math.ceil(h / rowStep) + 1;
+  const cols = Math.ceil(w / cellStep) + 1;
+
+  for (let r = 0; r < rows; r++) {
+    const rowShift = (r & 1) * 0.5 * cellStep;
+    for (let c = 0; c < cols; c++) {
+      const jx = (hash2D(c, r, salt + 11) - 0.5) * cellStep * 0.86;
+      const jy = (hash2D(c, r, salt + 37) - 0.5) * rowStep * 0.86;
+      const px = c * cellStep + rowShift + jx;
+      const py = r * rowStep + jy;
+      if (px < 1.5 || px >= w - 1.5 || py < 1.5 || py >= h - 1.5) continue;
+
+      const nx = px / (w - 1);
+      const ny = py / (h - 1);
+      const rho = sampleFieldBilinear(field.density, field.fw, field.fh, nx, ny);
+      if (rho <= 0.025) continue;
+
+      const b = sampleFieldBilinear(field.bright, field.fw, field.fh, nx, ny);
+      // 白点空间疏密度曲线：云顶迎光处高度密集雪白 (~95%)，云腰中密度过渡，平底暗部与边缘稀疏散落 (~4~15%)
+      const probDay =
+        genus === 'cirrus'
+          ? Math.pow(rho, 0.95) * (0.16 + 0.78 * Math.pow(b, 1.25))
+          : Math.pow(rho, 0.66) * (0.04 + 0.93 * Math.pow(b, 1.42));
+
+      const roll = hash2D(c, r, salt + 73);
+      if (roll < probDay) {
+        const sizeJitter = 0.88 + 0.24 * hash2D(c, r, salt + 109);
+        const dotR =
+          (genus === 'cirrus'
+            ? 0.58 + 0.38 * b
+            : 0.72 + 0.68 * Math.pow(b, 1.15) * smoothstep(0.05, 0.6, rho)) * sizeJitter;
+        const dotAlpha = clamp(0.72 + 0.26 * b, 0.65, 0.98);
+        stampCrispWhiteDot(dayDots, w, h, px, py, dotR, dotAlpha);
+
+        // 夜间云层：仅保留约 28% 的清冷星尘微白点勾勒受微光映照的云冠与轮廓
+        if (roll < probDay * 0.28) {
+          stampCrispWhiteDot(nightDots, w, h, px, py, dotR * 0.85, dotAlpha * 0.78);
+        }
+      }
+    }
+  }
+
+  return {
+    width: w,
+    height: h,
+    day: composeStippleToCanvas(w, h, dayDots, occBuf),
+    night: composeStippleToCanvas(w, h, nightDots, occBuf),
+  };
+}
+
+function bakeCloudSpriteMips(genus: CloudGenus, variantIdx: number): CloudSpriteMips {
+  const aspect =
+    genus === 'cumulus'
+      ? 144 / 256
+      : genus === 'cirrus'
+        ? 96 / 320
+        : 112 / 300;
+  const field = buildCloudLightingField(genus, variantIdx, 216, Math.round(216 * aspect));
+  const widths: [number, number, number] =
+    genus === 'cirrus' ? [200, 380, 700] : [180, 352, 660];
+  const saltBase = variantIdx * 997 + genus.charCodeAt(0) * 131;
+  const mips: [CloudMipPair | null, CloudMipPair | null, CloudMipPair | null] = [null, null, null];
+
+  return {
+    genus,
+    saltBase,
+    widths,
+    aspect,
+    field,
+    mips,
+    getMip(mipIdx: 0 | 1 | 2): CloudMipPair {
+      let hit = mips[mipIdx];
+      if (!hit) {
+        const w = widths[mipIdx];
+        hit = renderCloudMipFromField(
+          field,
+          genus,
+          w,
+          Math.max(48, Math.round(w * aspect)),
+          saltBase + mipIdx * 53
+        );
+        mips[mipIdx] = hit;
+      }
+      return hit;
+    },
+  };
+}
+
+function bakeSmokePuffSprite(variantIdx: number): SmokeSpriteSet {
   const tbl = getNoiseTables();
   const rng = mulberry32(0x27d4eb2f ^ (variantIdx * 4099));
   const offU = rng() * 5;
   const offV = rng() * 5;
 
-  // 中心浑厚球核 + 6 瓣不对称外翻浓烟花椰菜团（中心实心饱满，绝不形成空心肥皂泡亮圈！）
   const petals: Lobe[] = [{ cx: 0, cy: 0, rx: 0.62, ry: 0.62, weight: 0.95 }];
   const petalCount = 6;
   for (let i = 0; i < petalCount; i++) {
@@ -544,13 +700,15 @@ function bakeSmokePuffSprite(size: number, variantIdx: number): SmokeSpriteSet {
     });
   }
 
-  const density = new Float32Array(size * size);
-  const relief = new Float32Array(size * size);
+  // 在 128x128 基准场计算无平台高斯花瓣烟团厚度与立体受光度
+  const FS = 128;
+  const density = new Float32Array(FS * FS);
+  const relief = new Float32Array(FS * FS);
 
-  for (let py = 0; py < size; py++) {
-    const v = (py / (size - 1)) * 2 - 1;
-    for (let px = 0; px < size; px++) {
-      const u = (px / (size - 1)) * 2 - 1;
+  for (let py = 0; py < FS; py++) {
+    const v = (py / (FS - 1)) * 2 - 1;
+    for (let px = 0; px < FS; px++) {
+      const u = (px / (FS - 1)) * 2 - 1;
       const r = Math.hypot(u, v);
       if (r >= 0.98) continue;
 
@@ -558,9 +716,8 @@ function bakeSmokePuffSprite(size: number, variantIdx: number): SmokeSpriteSet {
       const nv = v * 0.54 + offV;
       const warpX = (fbmPerlin(tbl, nu, nv, 3) - 0.5) * 0.26;
       const warpY = (fbmPerlin(tbl, nu + 1.7, nv + 2.9, 3) - 0.5) * 0.26;
-
       const billow = billowingRelief(tbl, nu * 1.1 + warpX * 0.6, nv * 1.1 + warpY * 0.6);
-      // 用花椰菜场与多瓣包络扰动等效半径，配合纯高斯无平台软核衰减，彻底消除马赫带硬币外环！
+
       let lobeBoost = 0;
       for (let k = 1; k < petals.length; k++) {
         const pt = petals[k];
@@ -572,80 +729,109 @@ function bakeSmokePuffSprite(size: number, variantIdx: number): SmokeSpriteSet {
 
       const rEff = Math.max(0, r * (1.26 - 0.46 * billow) - lobeBoost * 0.32);
       const boundaryZero = Math.pow(Math.max(0, 1 - r * r), 1.8);
-      const rho = clamp(Math.exp(-3.1 * rEff * rEff) * boundaryZero * (0.68 + 0.42 * billow), 0, 1);
+      const rho = clamp(Math.exp(-3.0 * rEff * rEff) * boundaryZero * (0.68 + 0.42 * billow), 0, 1);
 
-      const idx = py * size + px;
+      const idx = py * FS + px;
       const domeHeight = Math.sqrt(Math.max(0, 1 - Math.min(1, r * r)));
       density[idx] = rho;
       relief[idx] = (domeHeight * 0.55 + billow * 0.45) * rho;
     }
   }
 
-  const levelSpecs: [number, number][] = [
-    [0.06, 0.24], // 0: 大气爆炸炭黑灰浓烟
-    [0.12, 0.43], // 1: 深灰扬尘/浓烟
-    [0.17, 0.58], // 2: 中灰扩散冷却烟
-    [0.22, 0.72], // 3: 亮银尾烟
-    [0.26, 0.74], // 4: 高热洁白蒸汽白烟
-  ];
-  const levels = levelSpecs.map(() => {
-    const cv = document.createElement('canvas');
-    cv.width = size;
-    cv.height = size;
-    return cv;
-  });
-  const levelCtxs = levels.map((cv) => cv.getContext('2d')!);
-  const levelImgs = levelCtxs.map((c) => c.createImageData(size, size));
-
-  for (let py = 0; py < size; py++) {
-    const v = (py / (size - 1)) * 2 - 1;
-    for (let px = 0; px < size; px++) {
-      const u = (px / (size - 1)) * 2 - 1;
-      const idx = py * size + px;
+  const litField = new Float32Array(FS * FS);
+  for (let py = 0; py < FS; py++) {
+    const v = (py / (FS - 1)) * 2 - 1;
+    for (let px = 0; px < FS; px++) {
+      const u = (px / (FS - 1)) * 2 - 1;
+      const idx = py * FS + px;
       const rho = density[idx];
       if (rho <= 0.006) continue;
 
       const xPrev = Math.max(0, px - 2);
-      const xNext = Math.min(size - 1, px + 2);
+      const xNext = Math.min(FS - 1, px + 2);
       const yPrev = Math.max(0, py - 2);
-      const yNext = Math.min(size - 1, py + 2);
-      const dHdx = (relief[py * size + xNext] - relief[py * size + xPrev]) * 1.9;
-      const dHdy = (relief[yNext * size + px] - relief[yPrev * size + px]) * 1.9;
+      const yNext = Math.min(FS - 1, py + 2);
+      const dHdx = (relief[py * FS + xNext] - relief[py * FS + xPrev]) * 1.9;
+      const dHdy = (relief[yNext * FS + px] - relief[yPrev * FS + px]) * 1.9;
       const nx = -dHdx;
       const ny = -dHdy;
       const nz = 0.65;
       const nLen = Math.hypot(nx, ny, nz);
       const ndotl = clamp((nx * -0.52 + ny * -0.58 + nz * 0.63) / nLen, 0, 1);
-
       const coreWarmth = 0.68 + 0.32 * smoothstep(0.0, 0.7, rho);
       const hemiShade = clamp(0.58 - 0.24 * u - 0.28 * v, 0.14, 0.96);
-      const lit = (ndotl * 0.56 + hemiShade * 0.44) * coreWarmth;
-      // 无平台纯光滑高斯体积切片 Alpha，多团重叠积分为浑然一体的翻滚浓烟云柱，彻底杜绝硬币环边！
-      const alpha = clamp(rho * 0.62, 0, 0.62);
-      const ab = Math.round(alpha * 255);
-      const p4 = idx * 4;
-
-      for (let li = 0; li < levelSpecs.length; li++) {
-        const [baseLum, gainLum] = levelSpecs[li];
-        const lum = clamp(baseLum + lit * gainLum, baseLum * 0.7, 0.99);
-        const gByte = Math.round(lum * 255);
-        const arr = levelImgs[li].data;
-        arr[p4] = gByte;
-        arr[p4 + 1] = gByte;
-        arr[p4 + 2] = gByte;
-        arr[p4 + 3] = ab;
-      }
+      litField[idx] = clamp((ndotl * 0.56 + hemiShade * 0.44) * coreWarmth, 0.08, 1);
     }
   }
 
-  for (let li = 0; li < levels.length; li++) {
-    levelCtxs[li].putImageData(levelImgs[li], 0, 0);
-  }
-  return { size, bright: levels[4], dark: levels[1], levels };
+  // 5 档白点疏密度等级，按 Mip 档位懒烘焙且单次采样 rhoBase，首帧极速零阻塞
+  const densityScales = [0.14, 0.3, 0.5, 0.72, 0.94];
+  const occScales = [0.72, 0.58, 0.48, 0.42, 0.38];
+  const mipSizes: [number, number, number] = [80, 168, 340];
+  const mipCache: [SmokeMipEntry | null, SmokeMipEntry | null, SmokeMipEntry | null] = [null, null, null];
+
+  return {
+    getMip(mipIdx: 0 | 1 | 2): SmokeMipEntry {
+      let hit = mipCache[mipIdx];
+      if (hit) return hit;
+
+      const sz = mipSizes[mipIdx];
+      const salt = variantIdx * 1619 + mipIdx * 317;
+      const cellStep = 2.6;
+      const rowStep = cellStep * 0.8660254;
+      const rows = Math.ceil(sz / rowStep) + 1;
+      const cols = Math.ceil(sz / cellStep) + 1;
+
+      const dotBuffers = densityScales.map(() => new Float32Array(sz * sz));
+      const rhoBase = new Float32Array(sz * sz);
+      for (let py = 0; py < sz; py++) {
+        const ny = py / (sz - 1);
+        for (let px = 0; px < sz; px++) {
+          const nx = px / (sz - 1);
+          const rho = sampleFieldBilinear(density, FS, FS, nx, ny);
+          if (rho > 0.08) rhoBase[py * sz + px] = rho;
+        }
+      }
+
+      for (let r = 0; r < rows; r++) {
+        const rowShift = (r & 1) * 0.5 * cellStep;
+        for (let c = 0; c < cols; c++) {
+          const px = c * cellStep + rowShift + (hash2D(c, r, salt + 13) - 0.5) * cellStep * 0.88;
+          const py = r * rowStep + (hash2D(c, r, salt + 41) - 0.5) * rowStep * 0.88;
+          if (px < 1.5 || px >= sz - 1.5 || py < 1.5 || py >= sz - 1.5) continue;
+
+          const nx = px / (sz - 1);
+          const ny = py / (sz - 1);
+          const rho = sampleFieldBilinear(density, FS, FS, nx, ny);
+          if (rho <= 0.025) continue;
+
+          const lit = sampleFieldBilinear(litField, FS, FS, nx, ny);
+          const baseProb = Math.pow(rho, 0.92) * (0.14 + 0.86 * Math.pow(lit, 1.2));
+          const roll = hash2D(c, r, salt + 89);
+          const sizeJit = 0.86 + 0.28 * hash2D(c, r, salt + 127);
+
+          for (let li = 0; li < densityScales.length; li++) {
+            const pLvl = baseProb * densityScales[li];
+            if (roll < pLvl) {
+              const dotR = (0.7 + 0.55 * lit * (0.65 + 0.35 * (li / 4))) * sizeJit;
+              stampCrispWhiteDot(dotBuffers[li], sz, sz, px, py, dotR, 0.88);
+            }
+          }
+        }
+      }
+
+      const levels = densityScales.map((_, li) =>
+        composeStippleToCanvas(sz, sz, dotBuffers[li], rhoBase, occScales[li])
+      );
+      hit = { size: sz, levels };
+      mipCache[mipIdx] = hit;
+      return hit;
+    },
+  };
 }
 
 /**
- * 懒加载获取全局程序化体积云与湍流烟云图集（Node/Vitest 无 DOM 环境下安全返回 null 并由调用方优雅回退）
+ * 懒加载获取全局纯白疏密散点气象云与湍流烟云图集
  */
 export function getProceduralCloudAtlas(): CloudAtlasCache | null {
   if (cachedAtlas) return cachedAtlas;
@@ -662,12 +848,12 @@ export function getProceduralCloudAtlas(): CloudAtlasCache | null {
 
     cachedAtlas = {
       clouds: {
-        cumulus: [0, 1, 2, 3].map((i) => bakeCloudSpritePair(256, 144, 'cumulus', i)),
-        stratocumulus: [0, 1, 2].map((i) => bakeCloudSpritePair(320, 112, 'stratocumulus', i)),
-        altocumulus: [0, 1].map((i) => bakeCloudSpritePair(256, 112, 'altocumulus', i)),
-        cirrus: [0, 1, 2].map((i) => bakeCloudSpritePair(320, 96, 'cirrus', i)),
+        cumulus: [0, 1, 2, 3].map((i) => bakeCloudSpriteMips('cumulus', i)),
+        stratocumulus: [0, 1, 2].map((i) => bakeCloudSpriteMips('stratocumulus', i)),
+        altocumulus: [0, 1].map((i) => bakeCloudSpriteMips('altocumulus', i)),
+        cirrus: [0, 1, 2].map((i) => bakeCloudSpriteMips('cirrus', i)),
       },
-      smokePuffs: [0, 1, 2, 3].map((i) => bakeSmokePuffSprite(128, i)),
+      smokePuffs: [0, 1, 2, 3].map((i) => bakeSmokePuffSprite(i)),
     };
     return cachedAtlas;
   } catch {
@@ -676,8 +862,7 @@ export function getProceduralCloudAtlas(): CloudAtlasCache | null {
 }
 
 /**
- * 在当前坐标系中心 (0, 0) 绘制一朵带昼夜平滑过渡与真实太阳受光方位的体积云
- * 局部空间约定：+X 向右（顺时针切向），-Y 向上（指向当地天顶）
+ * 在当前坐标系中心 (0, 0) 绘制一朵按实时屏幕像素宽度自动匹配 Mip 粒度的纯白疏密散点气象云
  */
 export function drawVolumetricCloudSprite(
   ctx: CanvasRenderingContext2D,
@@ -687,9 +872,7 @@ export function drawVolumetricCloudSprite(
     width: number;
     height: number;
     alpha: number;
-    /** 当地太阳向上分量 (>0 白昼, <0 黑夜) */
     sunUp: number;
-    /** 当地太阳向右分量 (>0 太阳在右侧 -> 水平翻转贴图使右侧迎光发亮) */
     sunRight: number;
   }
 ): void {
@@ -697,11 +880,10 @@ export function drawVolumetricCloudSprite(
   const atlas = getProceduralCloudAtlas();
 
   if (!atlas) {
-    // 无 DOM 测试环境轻量径向发光降级（不触发 lineArt 轮廓描边）
     const r = Math.max(1, opts.width * 0.45);
     const g = ctx.createRadialGradient(0, 0, r * 0.08, 0, 0, r);
-    g.addColorStop(0, `rgba(235, 235, 235, ${Math.min(0.8, opts.alpha)})`);
-    g.addColorStop(1, 'rgba(180, 180, 180, 0)');
+    g.addColorStop(0, `rgba(255, 255, 255, ${Math.min(0.8, opts.alpha)})`);
+    g.addColorStop(1, 'rgba(255, 255, 255, 0)');
     ctx.save();
     ctx.scale(1, Math.max(0.18, opts.height / Math.max(1, opts.width)));
     ctx.fillStyle = g;
@@ -713,8 +895,19 @@ export function drawVolumetricCloudSprite(
   }
 
   const list = atlas.clouds[opts.genus];
-  const pair = list[Math.abs(opts.variantSeed) % list.length];
-  // 昼夜平滑权重：太阳高度角 -7° -> +11° 丝滑过渡
+  const entry = list[Math.abs(opts.variantSeed) % list.length];
+
+  // 读取当前矩阵真实屏幕缩放，选择 1:1 匹配屏幕像素宽度的散点 Mip 档位，确保白点永远清脆不放大成圆饼
+  let screenWidthPx = opts.width;
+  if (typeof ctx.getTransform === 'function') {
+    const m = ctx.getTransform();
+    if (m && typeof m.a === 'number' && typeof m.b === 'number') {
+      screenWidthPx = opts.width * Math.max(1e-6, Math.hypot(m.a, m.b));
+    }
+  }
+  const mipIdx: 0 | 1 | 2 = screenWidthPx < 240 ? 0 : screenWidthPx < 480 ? 1 : 2;
+  const pair = entry.getMip(mipIdx);
+
   const dayWeight = clamp((opts.sunUp + 0.12) / 0.32, 0, 1);
   const flipX = opts.sunRight > 0.02 ? -1 : 1;
 

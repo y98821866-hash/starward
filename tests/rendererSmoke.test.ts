@@ -167,5 +167,80 @@ describe('Renderer Shading, Sky Scattering & Vacuum Particle Invariants', () => 
     const plutoSurf = countCloudDraws(CELESTIAL_MAP.pluto, 100, 8);
     expect(plutoSurf.total).toBe(0);
     expect(plutoSurf.fg).toBe(0);
+
+    // Earth orbital planet disc (low zoom 0.00035 px/m -> R ~ 223px): renders 3D continent coastlines with ZERO pizza-slice radial moveTo(0,0) spokes!
+    let radialSpokesFromCenter = 0;
+    let coastlineStrokes = 0;
+    let lastMoveX = 999;
+    let lastMoveY = 999;
+    const noop = () => {};
+    const grad = { addColorStop: noop };
+    const discCtx = new Proxy(
+      {
+        save: noop,
+        restore: noop,
+        scale: noop,
+        translate: noop,
+        rotate: noop,
+        beginPath: () => {
+          lastMoveX = 999;
+          lastMoveY = 999;
+        },
+        closePath: noop,
+        moveTo: (x: number, y: number) => {
+          lastMoveX = x;
+          lastMoveY = y;
+        },
+        lineTo: noop,
+        arc: () => {
+          if (Math.abs(lastMoveX) < 1e-3 && Math.abs(lastMoveY) < 1e-3) {
+            radialSpokesFromCenter++;
+          }
+        },
+        ellipse: noop,
+        rect: noop,
+        fillRect: noop,
+        strokeRect: noop,
+        fill: noop,
+        stroke: () => {
+          coastlineStrokes++;
+        },
+        clip: noop,
+        setLineDash: noop,
+        createLinearGradient: () => grad,
+        createRadialGradient: () => grad,
+      },
+      {
+        get(target, prop) {
+          return prop in target ? (target as Record<string | symbol, unknown>)[prop] : noop;
+        },
+        set(target, prop, val) {
+          (target as Record<string | symbol, unknown>)[prop] = val;
+          return true;
+        },
+      }
+    ) as unknown as CanvasRenderingContext2D;
+
+    renderCelestialAndTerrain(discCtx, {
+      body: EARTH_BODY,
+      api: {
+        sampleElevationM: sampleTerrainElevationM,
+        sampleBiome: sampleBiomeAtAngle,
+        sampleLandmark: sampleLandmarkAtAngle,
+      },
+      originX: EARTH_BODY.radiusM + 6000,
+      originY: 0,
+      pxPerMeter: 0.00035,
+      canvasWidthPx: 1180,
+      canvasHeightPx: 820,
+      sunDirX: 1,
+      sunDirY: 0,
+      skyHorizonColor: '#000000',
+      timeSec: 5,
+      quality: 'high',
+    });
+
+    expect(radialSpokesFromCenter).toBe(0);
+    expect(coastlineStrokes).toBeGreaterThan(20);
   });
 });

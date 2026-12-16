@@ -914,8 +914,25 @@ export class ParticleSystem {
         const variantIdx = Math.floor(Math.abs(p.sizeEnd * 37.3 + p.maxAge * 19.7)) % smokeSprites.length;
         const sp = smokeSprites[variantIdx];
         const drawDiam = size * 2.45;
+        let physScale = pxPerMeter;
+        if (typeof ctx.getTransform === 'function') {
+          const m = ctx.getTransform();
+          if (m && typeof m.a === 'number' && typeof m.b === 'number') {
+            physScale = Math.max(pxPerMeter, Math.hypot(m.a, m.b));
+          }
+        }
+        const logicDiamPx = drawDiam * pxPerMeter;
+        const physDiamPx = drawDiam * physScale;
+        // 严防高倍特写下膨胀到 >650px 的老烟团被过度拉伸放大成巨型白斑（超大扩散烟团在现实中自然消散淡出）
+        if (logicDiamPx > 760) {
+          ctx.restore();
+          continue;
+        }
+        const overExpandFade = logicDiamPx > 380 ? Math.max(0, 1 - (logicDiamPx - 380) / 380) : 1;
+        const mipIdx: 0 | 1 | 2 = physDiamPx < 96 ? 0 : physDiamPx < 210 ? 1 : 2;
+        const mipLevels = sp.getMip(mipIdx).levels;
 
-        // 解析粒子当前颜色感知亮度（使爆炸炭黑浓烟 #3A3330 呈现深灰黑烟，而发动机蒸汽白烟从亮白连续冷却为浅银灰，彻底杜绝跳变闪烁）
+        // 解析粒子当前颜色感知亮度 -> 映射为白点疏密度等级 (爆炸黑烟稀疏微点，蒸汽白烟浓密白点并随冷却渐疏)
         let colLum = 0.85;
         if (col.startsWith('#') && col.length >= 7) {
           const cr = parseInt(col.slice(1, 3), 16) / 255;
@@ -923,27 +940,27 @@ export class ParticleSystem {
           const cb = parseInt(col.slice(5, 7), 16) / 255;
           colLum = 0.299 * cr + 0.587 * cg + 0.114 * cb;
         }
-        const effectiveLum = p.kind === 'dust' ? Math.min(0.45, colLum) : colLum * (1 - u * 0.22);
-        const maxIdx = sp.levels.length - 1;
+        const effectiveLum = p.kind === 'dust' ? Math.min(0.45, colLum) : colLum * (1 - u * 0.24);
+        const maxIdx = mipLevels.length - 1;
         const lvlPos = Math.max(0, Math.min(maxIdx, ((effectiveLum - 0.16) / 0.78) * maxIdx));
         const loIdx = Math.floor(lvlPos);
         const hiIdx = Math.min(maxIdx, loIdx + 1);
         const frac = lvlPos - loIdx;
-        const baseA = Math.min(1, alpha * 1.15);
+        const baseA = Math.min(1, alpha * 1.15 * overExpandFade);
 
         ctx.translate(rx, ry);
         ctx.rotate(p.rotation);
         if (hiIdx === loIdx || frac < 0.02) {
           ctx.globalAlpha = baseA;
-          ctx.drawImage(sp.levels[loIdx], -drawDiam * 0.5, -drawDiam * 0.5, drawDiam, drawDiam);
+          ctx.drawImage(mipLevels[loIdx], -drawDiam * 0.5, -drawDiam * 0.5, drawDiam, drawDiam);
         } else if (frac > 0.98) {
           ctx.globalAlpha = baseA;
-          ctx.drawImage(sp.levels[hiIdx], -drawDiam * 0.5, -drawDiam * 0.5, drawDiam, drawDiam);
+          ctx.drawImage(mipLevels[hiIdx], -drawDiam * 0.5, -drawDiam * 0.5, drawDiam, drawDiam);
         } else {
           ctx.globalAlpha = baseA * (1 - frac);
-          ctx.drawImage(sp.levels[loIdx], -drawDiam * 0.5, -drawDiam * 0.5, drawDiam, drawDiam);
+          ctx.drawImage(mipLevels[loIdx], -drawDiam * 0.5, -drawDiam * 0.5, drawDiam, drawDiam);
           ctx.globalAlpha = baseA * frac;
-          ctx.drawImage(sp.levels[hiIdx], -drawDiam * 0.5, -drawDiam * 0.5, drawDiam, drawDiam);
+          ctx.drawImage(mipLevels[hiIdx], -drawDiam * 0.5, -drawDiam * 0.5, drawDiam, drawDiam);
         }
       } else {
         const grad = ctx.createRadialGradient(rx, ry, size * 0.1, rx, ry, size);
