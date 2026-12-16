@@ -1,4 +1,4 @@
-const CACHE_NAME = 'starward-pwa-v6';
+const CACHE_NAME = 'starward-pwa-v7';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
