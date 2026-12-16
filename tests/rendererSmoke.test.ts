@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { EARTH_BODY, MOON_BODY } from '../src/data/celestials';
+import {
+  CELESTIAL_MAP,
+  EARTH_BODY,
+  MOON_BODY,
+  sampleBiomeAtAngle,
+  sampleLandmarkAtAngle,
+  sampleTerrainElevationM,
+} from '../src/data/celestials';
 import { ParticleSystem, computeSkyColors } from '../src/renderer/fxRenderer';
+import {
+  renderCelestialAndTerrain,
+  renderForegroundCloudsOverVessel,
+} from '../src/renderer/terrainRenderer';
 import { hexToRgba, lerpHexColor } from '../src/renderer/shading';
 
 describe('Renderer Shading, Sky Scattering & Vacuum Particle Invariants', () => {
@@ -53,5 +64,108 @@ describe('Renderer Shading, Sky Scattering & Vacuum Particle Invariants', () => 
     });
     expect(ps.particles.some((p) => p.kind === 'fireball')).toBe(true);
     expect(ps.particles.some((p) => p.kind === 'shockwave')).toBe(true);
+  });
+
+  it('renders multi-layer volumetric clouds on atmospheric bodies without hard ellipse wireframes and zero clouds on vacuum Moon', () => {
+    const countCloudDraws = (body: typeof EARTH_BODY, altM: number, pxPerMeter: number) => {
+      let radialGradCalls = 0;
+      const noop = () => {};
+      const grad = { addColorStop: noop };
+      const ctx = new Proxy(
+        {
+          save: noop,
+          restore: noop,
+          scale: noop,
+          translate: noop,
+          rotate: noop,
+          beginPath: noop,
+          closePath: noop,
+          moveTo: noop,
+          lineTo: noop,
+          arc: noop,
+          ellipse: noop,
+          rect: noop,
+          fillRect: noop,
+          strokeRect: noop,
+          fill: noop,
+          stroke: noop,
+          clip: noop,
+          setLineDash: noop,
+          createLinearGradient: () => grad,
+          createRadialGradient: () => {
+            radialGradCalls++;
+            return grad;
+          },
+        },
+        {
+          get(target, prop) {
+            return prop in target ? (target as Record<string | symbol, unknown>)[prop] : noop;
+          },
+          set(target, prop, val) {
+            (target as Record<string | symbol, unknown>)[prop] = val;
+            return true;
+          },
+        }
+      ) as unknown as CanvasRenderingContext2D;
+
+      const api = {
+        sampleElevationM: sampleTerrainElevationM,
+        sampleBiome: sampleBiomeAtAngle,
+        sampleLandmark: sampleLandmarkAtAngle,
+      };
+      const originX = 0;
+      const originY = body.radiusM + altM;
+      renderCelestialAndTerrain(ctx, {
+        body,
+        api,
+        originX,
+        originY,
+        pxPerMeter,
+        canvasWidthPx: 1180,
+        canvasHeightPx: 820,
+        sunDirX: 0.5,
+        sunDirY: 0.86,
+        skyHorizonColor: '#000000',
+        timeSec: 12,
+        quality: 'high',
+      });
+      const beforeFg = radialGradCalls;
+      renderForegroundCloudsOverVessel(ctx, {
+        body,
+        api,
+        originX,
+        originY,
+        pxPerMeter,
+        canvasWidthPx: 1180,
+        canvasHeightPx: 820,
+        sunDirX: 0.5,
+        sunDirY: 0.86,
+        timeSec: 12,
+      });
+      return { total: radialGradCalls, fg: radialGradCalls - beforeFg };
+    };
+
+    // Earth runway view (alt 20m, high zoom 16 px/m): distant horizon cloudscape renders richly
+    const earthGround = countCloudDraws(EARTH_BODY, 20, 16);
+    expect(earthGround.total).toBeGreaterThan(4);
+    expect(earthGround.fg).toBe(0);
+
+    // Earth cumulus altitude (alt 1800m, zoom 0.6 px/m): world clouds + foreground pass-through veil active
+    const earthCumulus = countCloudDraws(EARTH_BODY, 1800, 0.6);
+    expect(earthCumulus.total).toBeGreaterThan(4);
+    expect(earthCumulus.fg).toBeGreaterThan(0);
+
+    // Moon vacuum surface, Pluto blue haze, and Jupiter gas giant: strictly zero terrestrial cumulus draws
+    const moonGround = countCloudDraws(MOON_BODY, 20, 16);
+    expect(moonGround.total).toBe(0);
+    expect(moonGround.fg).toBe(0);
+
+    const jupiterAtmo = countCloudDraws(CELESTIAL_MAP.jupiter, 2500, 0.5);
+    expect(jupiterAtmo.total).toBe(0);
+    expect(jupiterAtmo.fg).toBe(0);
+
+    const plutoSurf = countCloudDraws(CELESTIAL_MAP.pluto, 100, 8);
+    expect(plutoSurf.total).toBe(0);
+    expect(plutoSurf.fg).toBe(0);
   });
 });

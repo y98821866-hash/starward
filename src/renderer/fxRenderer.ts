@@ -4,6 +4,7 @@ import {
   PlumeType,
 } from '../types';
 import { hexToRgba, lerpHexColor } from './shading';
+import { getProceduralCloudAtlas } from './cloudAtlas';
 
 // 10_特效与动画参数表.md 1.3 节：各推进剂尾焰精确配色与长度系数
 const PLUME_SPECS: Record<
@@ -375,16 +376,16 @@ export class ParticleSystem {
           vy: pvy,
           age: subT,
           maxAge: 3.8 + Math.random() * 2.6,
-          sizeStart: 1.8 + opts.exitDiameterM * 0.45,
-          sizeEnd: 12 + opts.exitDiameterM * 3.5 + Math.random() * 5,
+          sizeStart: 2.2 + opts.exitDiameterM * 0.58,
+          sizeEnd: 13.5 + opts.exitDiameterM * 3.8 + Math.random() * 5.5,
           colorStart: '#F7F8FA',
           colorEnd: '#CFD5DF',
-          alphaStart: 0.68 * (0.45 + 0.55 * groundFactor),
+          alphaStart: 0.74 * (0.48 + 0.52 * groundFactor),
           alphaEnd: 0,
           additive: false,
           affectedByGravity: false,
           rotation: Math.random() * Math.PI * 2,
-          rotSpeed: (Math.random() - 0.5) * 0.8,
+          rotSpeed: (Math.random() - 0.5) * 1.15,
         });
       }
     }
@@ -401,11 +402,12 @@ export class ParticleSystem {
     ) {
       const isSolid = opts.plumeType === 'solid';
       const isMethalox = opts.plumeType === 'methalox';
+      const isJet = opts.plumeType === 'jetAfterburn';
       const altFade = Math.max(0.15, 1 - opts.altitudeM / 25_000);
-      const rate = (isSolid ? 68 : isMethalox ? 38 : 54) * opts.throttle * share;
+      const rate = (isSolid ? 86 : isJet ? 72 : isMethalox ? 48 : 68) * opts.throttle * share;
       const expected = rate * opts.dt;
       const count = Math.min(
-        10,
+        14,
         Math.floor(expected + (Math.random() < expected % 1 ? 1 : 0))
       );
 
@@ -417,17 +419,18 @@ export class ParticleSystem {
       const perpJetY = opts.dirX;
 
       for (let i = 0; i < count; i++) {
-        const subT = (i + Math.random()) / Math.max(1, count) * opts.dt;
-        const jetSpd = (isSolid ? 28 : 22) * (0.55 + 0.45 * opts.throttle);
-        const lateralJitter = (Math.random() - 0.5) * (2.6 + opts.exitDiameterM * 0.8);
+        const subT = ((i + Math.random() * 0.85) / Math.max(1, count)) * opts.dt;
+        const jetSpd = (isSolid ? 28 : isJet ? 18 : 22) * (0.55 + 0.45 * opts.throttle);
+        const lateralJitter = (Math.random() - 0.5) * (isJet ? 1.4 + opts.exitDiameterM * 0.5 : 2.6 + opts.exitDiameterM * 0.85);
+        const inheritFactor = isJet ? 0.42 : 0.26;
         let pvx =
           airVx +
-          (opts.vesselVx - airVx) * 0.22 +
+          (opts.vesselVx - airVx) * inheritFactor +
           opts.dirX * jetSpd +
           perpJetX * lateralJitter;
         let pvy =
           airVy +
-          (opts.vesselVy - airVy) * 0.22 +
+          (opts.vesselVy - airVy) * inheritFactor +
           opts.dirY * jetSpd +
           perpJetY * lateralJitter;
 
@@ -465,17 +468,17 @@ export class ParticleSystem {
           vx: pvx,
           vy: pvy,
           age: subT * 0.5,
-          maxAge: isSolid ? 5.5 + Math.random() * 2.5 : isMethalox ? 2.4 + Math.random() * 1.4 : 4.2 + Math.random() * 2.2,
-          sizeStart: Math.max(0.65, opts.exitDiameterM * (isSolid ? 1.15 : 0.92)),
-          sizeEnd: Math.max(3.2, opts.exitDiameterM * (isSolid ? 7.2 : isMethalox ? 4.2 : 5.8)),
+          maxAge: isSolid ? 5.5 + Math.random() * 2.5 : isJet ? 2.1 + Math.random() * 1.1 : isMethalox ? 2.6 + Math.random() * 1.4 : 4.4 + Math.random() * 2.2,
+          sizeStart: Math.max(0.85, opts.exitDiameterM * (isSolid ? 1.35 : isJet ? 1.05 : 1.12)),
+          sizeEnd: Math.max(3.6, opts.exitDiameterM * (isSolid ? 7.8 : isJet ? 4.4 : isMethalox ? 4.6 : 6.4)),
           colorStart: isSolid ? '#FAF7F0' : isMethalox ? '#EFF5FF' : '#F2F0EA',
           colorEnd: isSolid ? '#CFCBC2' : isMethalox ? '#CBD6E6' : '#C8CFD9',
-          alphaStart: (isSolid ? 0.72 : isMethalox ? 0.3 : 0.52) * altFade,
+          alphaStart: (isSolid ? 0.76 : isJet ? 0.34 : isMethalox ? 0.34 : 0.56) * altFade,
           alphaEnd: 0,
           additive: false,
           affectedByGravity: false,
           rotation: Math.random() * 6.28,
-          rotSpeed: (Math.random() - 0.5) * 0.6,
+          rotSpeed: (Math.random() - 0.5) * 0.95,
         });
       }
     }
@@ -873,11 +876,18 @@ export class ParticleSystem {
     originY: number,
     pxPerMeter: number
   ): void {
+    const atlas = getProceduralCloudAtlas();
+    const smokeSprites = atlas?.smokePuffs ?? null;
+
     for (const p of this.particles) {
       const u = p.age / p.maxAge;
-      const size = p.sizeStart + (p.sizeEnd - p.sizeStart) * u;
+      const isVolumetricCloudlet = p.kind === 'smoke' || p.kind === 'cryoMist' || p.kind === 'dust';
+      // 真实湍流射流初段快速卷吸膨胀曲线 R(t) ~ 1 - (1-u)^2.1，使尾烟迅速衔接成连续翻滚的云柱而非断续圆点串
+      const sizeU = isVolumetricCloudlet ? 1 - Math.pow(Math.max(0, 1 - u), 2.1) : u;
+      const size = p.sizeStart + (p.sizeEnd - p.sizeStart) * sizeU;
       if (size * pxPerMeter < 0.6) continue;
-      const alpha = p.alphaStart + (p.alphaEnd - p.alphaStart) * u;
+      const alphaFade = isVolumetricCloudlet ? Math.pow(Math.max(0, 1 - u), 1.25) : 1 - u;
+      const alpha = p.alphaEnd + (p.alphaStart - p.alphaEnd) * alphaFade;
       const col = p.colorStart === p.colorEnd ? p.colorStart : lerpHexColor(p.colorStart, p.colorEnd, u);
 
       const rx = p.x - originX;
@@ -900,6 +910,41 @@ export class ParticleSystem {
         p.shardPoly.forEach(([sx, sy], idx) => (idx === 0 ? ctx.moveTo(sx, sy) : ctx.lineTo(sx, sy)));
         ctx.closePath();
         ctx.fill();
+      } else if (isVolumetricCloudlet && smokeSprites && smokeSprites.length > 0) {
+        const variantIdx = Math.floor(Math.abs(p.sizeEnd * 37.3 + p.maxAge * 19.7)) % smokeSprites.length;
+        const sp = smokeSprites[variantIdx];
+        const drawDiam = size * 2.45;
+
+        // 解析粒子当前颜色感知亮度（使爆炸炭黑浓烟 #3A3330 呈现深灰黑烟，而发动机蒸汽白烟从亮白连续冷却为浅银灰，彻底杜绝跳变闪烁）
+        let colLum = 0.85;
+        if (col.startsWith('#') && col.length >= 7) {
+          const cr = parseInt(col.slice(1, 3), 16) / 255;
+          const cg = parseInt(col.slice(3, 5), 16) / 255;
+          const cb = parseInt(col.slice(5, 7), 16) / 255;
+          colLum = 0.299 * cr + 0.587 * cg + 0.114 * cb;
+        }
+        const effectiveLum = p.kind === 'dust' ? Math.min(0.45, colLum) : colLum * (1 - u * 0.22);
+        const maxIdx = sp.levels.length - 1;
+        const lvlPos = Math.max(0, Math.min(maxIdx, ((effectiveLum - 0.16) / 0.78) * maxIdx));
+        const loIdx = Math.floor(lvlPos);
+        const hiIdx = Math.min(maxIdx, loIdx + 1);
+        const frac = lvlPos - loIdx;
+        const baseA = Math.min(1, alpha * 1.15);
+
+        ctx.translate(rx, ry);
+        ctx.rotate(p.rotation);
+        if (hiIdx === loIdx || frac < 0.02) {
+          ctx.globalAlpha = baseA;
+          ctx.drawImage(sp.levels[loIdx], -drawDiam * 0.5, -drawDiam * 0.5, drawDiam, drawDiam);
+        } else if (frac > 0.98) {
+          ctx.globalAlpha = baseA;
+          ctx.drawImage(sp.levels[hiIdx], -drawDiam * 0.5, -drawDiam * 0.5, drawDiam, drawDiam);
+        } else {
+          ctx.globalAlpha = baseA * (1 - frac);
+          ctx.drawImage(sp.levels[loIdx], -drawDiam * 0.5, -drawDiam * 0.5, drawDiam, drawDiam);
+          ctx.globalAlpha = baseA * frac;
+          ctx.drawImage(sp.levels[hiIdx], -drawDiam * 0.5, -drawDiam * 0.5, drawDiam, drawDiam);
+        }
       } else {
         const grad = ctx.createRadialGradient(rx, ry, size * 0.1, rx, ry, size);
         grad.addColorStop(0, hexToRgba(col, alpha));

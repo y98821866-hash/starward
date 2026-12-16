@@ -45,6 +45,7 @@ import {
 } from '../renderer/partRenderer';
 import {
   renderCelestialAndTerrain,
+  renderForegroundCloudsOverVessel,
   renderOrbitalEasterEggs,
 } from '../renderer/terrainRenderer';
 import {
@@ -1506,6 +1507,7 @@ export const FlightView: React.FC = () => {
               pxPerMeter,
               canvasWidthPx: paddedSpanW,
               canvasHeightPx: paddedSpanH,
+              viewportHeightPx: h,
               sunDirX,
               sunDirY,
               skyHorizonColor: sky.horizonColor,
@@ -1750,6 +1752,20 @@ export const FlightView: React.FC = () => {
               renderAstronautEVA(ctx, eItem, pxPerMeter, false, isNightShadow);
               ctx.restore();
             }
+
+            // 3.8 飞船穿云前景薄雾掠过层（钻入云层高度带时，轻柔半透明分形碎云丝从机翼与箭体前方掠过）
+            renderForegroundCloudsOverVessel(ctx, {
+              body,
+              api: terrainApi,
+              originX,
+              originY,
+              pxPerMeter,
+              canvasWidthPx: paddedSpanW,
+              canvasHeightPx: paddedSpanH,
+              sunDirX,
+              sunDirY,
+              timeSec: nowRealSec,
+            });
 
             ctx.restore();
           }

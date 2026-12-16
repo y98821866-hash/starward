@@ -14,6 +14,7 @@ import {
   SurfacePropInstance,
 } from '../data/celestials';
 import { hexToRgba, lerpHexColor } from './shading';
+import { CloudGenus, drawVolumetricCloudSprite } from './cloudAtlas';
 
 const TWO_PI = Math.PI * 2;
 const DEG_TO_RAD = Math.PI / 180;
@@ -70,6 +71,7 @@ export function renderCelestialAndTerrain(
     pxPerMeter: number;
     canvasWidthPx: number;
     canvasHeightPx: number;
+    viewportHeightPx?: number;
     sunDirX: number;
     sunDirY: number;
     skyHorizonColor: string;
@@ -128,6 +130,27 @@ export function renderCelestialAndTerrain(
     });
   }
 
+  // 2.05 近地天幕远景透视视差云海（站在跑道/发射台抬头即可望见远方地平线上错落起伏的积云、层积云与高空卷云，随高度爬升与视角拉远无缝交接给世界空间实体云海）
+  if (isTerrestrialCloudBody(body) && altitudeApproxM < 8500) {
+    const elevAtCenter =
+      body.seaLevelM !== null
+        ? Math.max(body.seaLevelM, api.sampleElevationM(body, centerAngle))
+        : api.sampleElevationM(body, centerAngle);
+    renderDistantSkyCloudscape(ctx, {
+      body,
+      api,
+      centerAngle,
+      altitudeAboveSurfaceM: Math.max(0, rVessel - (body.radiusM + elevAtCenter)),
+      pxPerMeter,
+      canvasWidthPx,
+      canvasHeightPx: opts.viewportHeightPx ?? canvasHeightPx,
+      sunDirX: opts.sunDirX,
+      sunDirY: opts.sunDirY,
+      timeSec: opts.timeSec,
+      quality: opts.quality,
+    });
+  }
+
   // 2.1 离地 5 km 以内绘制 2~3 层远山剪影视差（03 文档 1.5 节 & 05 文档第 9 节）
   if (altitudeApproxM < 6500 && opts.quality !== 'low' && body.kind !== 'gasGiant' && body.kind !== 'star') {
     const fade = Math.max(0, Math.min(1, 1 - (altitudeApproxM - 3500) / 3000));
@@ -147,13 +170,14 @@ export function renderCelestialAndTerrain(
     }
   }
 
-  // 2.2 高空与低空云层（有大气天体）
-  if (body.atmosphere && altitudeApproxM < body.atmosphere.heightM * 1.2) {
+  // 2.2 高空与低空云层（仅限固态/类地有气象云天体，排除气态巨行星 gasBands 与冥王星蓝霾，并在大气层顶平滑渐隐）
+  if (isTerrestrialCloudBody(body) && body.atmosphere && altitudeApproxM < body.atmosphere.heightM * 1.2) {
     renderAtmosphereClouds(ctx, {
       body,
       api,
       cx,
       cy,
+      altitudeApproxM,
       minAngle,
       maxAngle,
       sunDirX: opts.sunDirX,
@@ -830,13 +854,74 @@ function renderOrbitalPlanetDisc(
     ctx.ellipse(0, -R * 0.92, R * 0.48, R * 0.16, 0, 0, TWO_PI);
     ctx.ellipse(0, R * 0.92, R * 0.52, R * 0.18, 0, 0, TWO_PI);
     ctx.fill();
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
-    const cloudShift = (timeSec * 0.004) % 1;
-    for (let c = -1; c <= 2; c++) {
-      ctx.beginPath();
-      ctx.ellipse((c * 0.55 + cloudShift * 0.5 - 0.3) * R, -R * 0.35, R * 0.32, R * 0.07, -0.15, 0, TWO_PI);
-      ctx.ellipse((c * 0.6 - cloudShift * 0.4) * R, R * 0.26, R * 0.38, R * 0.08, 0.12, 0, TWO_PI);
-      ctx.fill();
+    // 连续滚动世界晶格云带（无 % 1 归零跳变，完整覆盖 [-1.35R, +1.35R] 圆盘，贴图变体锚定在绝对晶格索引上）
+    const sunRightDisc = sunDirX;
+    const sunUpDisc = Math.max(0.25, sunDirY * 0.5 + 0.5);
+    const discBands: {
+      genus: CloudGenus;
+      yFrac: number;
+      tilt: number;
+      spacingFrac: number;
+      speedFracPerSec: number;
+      wFrac: number;
+      hFrac: number;
+      alpha: number;
+      salt: number;
+    }[] = [
+      {
+        genus: 'stratocumulus',
+        yFrac: -0.34,
+        tilt: -0.14,
+        spacingFrac: 0.52,
+        speedFracPerSec: 0.0021,
+        wFrac: 0.66,
+        hFrac: 0.19,
+        alpha: 0.72,
+        salt: 11,
+      },
+      {
+        genus: 'cumulus',
+        yFrac: -0.04,
+        tilt: 0.05,
+        spacingFrac: 0.48,
+        speedFracPerSec: -0.0016,
+        wFrac: 0.44,
+        hFrac: 0.16,
+        alpha: 0.64,
+        salt: 23,
+      },
+      {
+        genus: 'cirrus',
+        yFrac: 0.31,
+        tilt: 0.13,
+        spacingFrac: 0.56,
+        speedFracPerSec: -0.0024,
+        wFrac: 0.74,
+        hFrac: 0.18,
+        alpha: 0.68,
+        salt: 37,
+      },
+    ];
+    for (const db of discBands) {
+      const scrollFrac = timeSec * db.speedFracPerSec;
+      const kMin = Math.floor((-1.38 - scrollFrac) / db.spacingFrac);
+      const kMax = Math.ceil((1.38 - scrollFrac) / db.spacingFrac);
+      for (let k = kMin; k <= kMax; k++) {
+        const xPos = (k * db.spacingFrac + scrollFrac) * R;
+        ctx.save();
+        ctx.translate(xPos, db.yFrac * R);
+        ctx.rotate(db.tilt);
+        drawVolumetricCloudSprite(ctx, {
+          genus: db.genus,
+          variantSeed: Math.abs(k * 7 + db.salt),
+          width: R * db.wFrac,
+          height: R * db.hFrac,
+          alpha: db.alpha,
+          sunUp: sunUpDisc,
+          sunRight: sunRightDisc,
+        });
+        ctx.restore();
+      }
     }
   } else if (body.id === 'jupiter' || body.id === 'saturn') {
     const bands =
@@ -855,16 +940,29 @@ function renderOrbitalPlanetDisc(
       ctx.fill();
     }
   } else if (body.id === 'neptune') {
-    // 08 文档第 7 节：海王星深蓝 + 白色卷云和一个暗斑
+    // 08 文档第 7 节：海王星深蓝 + 高空甲烷冰晶拉丝卷云与大暗斑（使用体积卷云贴图，彻底杜绝硬边椭圆框）
     ctx.fillStyle = '#1B2E78';
     ctx.beginPath();
     ctx.ellipse(-R * 0.22, R * 0.18, R * 0.18, R * 0.1, 0.05, 0, TWO_PI);
     ctx.fill();
-    ctx.fillStyle = 'rgba(240, 248, 255, 0.72)';
-    ctx.beginPath();
-    ctx.ellipse(-R * 0.18, R * 0.08, R * 0.22, R * 0.025, 0.06, 0, TWO_PI);
-    ctx.ellipse(R * 0.25, -R * 0.32, R * 0.3, R * 0.025, -0.04, 0, TWO_PI);
-    ctx.fill();
+    for (const [cxFrac, cyFrac, wFrac, hFrac, rot, seed] of [
+      [-0.18, 0.08, 0.54, 0.11, 0.06, 1],
+      [0.25, -0.32, 0.68, 0.12, -0.04, 2],
+    ] as const) {
+      ctx.save();
+      ctx.translate(R * cxFrac, R * cyFrac);
+      ctx.rotate(rot);
+      drawVolumetricCloudSprite(ctx, {
+        genus: 'cirrus',
+        variantSeed: seed,
+        width: R * wFrac,
+        height: R * hFrac,
+        alpha: 0.82,
+        sunUp: 0.8,
+        sunRight: sunDirX,
+      });
+      ctx.restore();
+    }
   } else if (body.id === 'mars') {
     ctx.fillStyle = '#7E3A22';
     ctx.beginPath();
@@ -1106,6 +1204,413 @@ function renderDistantMountainParallax(
   }
 }
 
+function hash01(n: number): number {
+  const x = Math.sin(n * 12.9898 + 78.233) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+function smoothFade(edge0: number, edge1: number, x: number): number {
+  const span = edge1 - edge0;
+  if (Math.abs(span) < 1e-6) return x >= edge1 ? 1 : 0;
+  const t = Math.max(0, Math.min(1, (x - edge0) / span));
+  return t * t * (3 - 2 * t);
+}
+
+/** 仅固态/类地有真实对流云或风沙霾层的天体（地球、金星、土卫六、火星）启用气象体积云，严格排除真空天体、冥王星蓝霾与四大巨行星 gasBands */
+function isTerrestrialCloudBody(body: CelestialBody): boolean {
+  if (body.kind === 'gasGiant' || body.kind === 'star') return false;
+  const w = body.atmosphere?.hasWeatherDustOrHaze;
+  return Boolean(w && w !== 'plutoBlueHaze' && w !== 'gasBands');
+}
+
+/**
+ * 远景地平线透视视差云海：
+ * 解决 2D 正交侧视下地面高倍率镜头（视野仅 50~120m 高）看不到 1500m 高空云层的空白问题，
+ * 模拟人类站在发射台/跑道平视远方 8~30km 地平线上方的真实多层次天空云景（高空拉丝卷云 + 中远层积云席 + 近远蓬松浓积云），
+ * 随飞船水平移动呈现 360° 环球整数周期无缝闭合的三层纵深视差（飞越 0° 星港子午线与 ±180° 日界线均零跳变），
+ * 随海拔升高或镜头拉远平滑沉降淡出，无缝移交给世界空间物理高度云海。
+ */
+function renderDistantSkyCloudscape(
+  ctx: CanvasRenderingContext2D,
+  opts: {
+    body: CelestialBody;
+    api: TerrainQueryApi;
+    centerAngle: number;
+    altitudeAboveSurfaceM: number;
+    pxPerMeter: number;
+    canvasWidthPx: number;
+    canvasHeightPx: number;
+    sunDirX: number;
+    sunDirY: number;
+    timeSec: number;
+    quality: 'low' | 'medium' | 'high';
+  }
+): void {
+  if (!isTerrestrialCloudBody(opts.body)) return;
+  const weather = opts.body.atmosphere!.hasWeatherDustOrHaze!;
+
+  // 高度渐隐 (1.4km -> 7.2km) 与广角缩放渐隐 (pxPerMeter < 1.8 时世界空间实体云已直接进入视野)
+  const altFade = 1 - smoothFade(1400, 7200, opts.altitudeAboveSurfaceM);
+  const zoomFade = smoothFade(0.42, 1.85, opts.pxPerMeter);
+  const masterFade = altFade * zoomFade;
+  if (masterFade <= 0.012) return;
+
+  const isMars = weather === 'marsDust';
+  const isVenus = weather === 'venusSulfuric';
+  const isTitan = weather === 'titanHazeRain';
+  const biome = opts.api.sampleBiome(opts.body, opts.centerAngle);
+  const baseDensity = isVenus ? 0.95 : isTitan ? 0.8 : isMars ? 0.34 : Math.max(0.38, biome.cloudDensity ?? 0.55);
+
+  const sunUp = opts.sunDirX * Math.cos(opts.centerAngle) + opts.sunDirY * Math.sin(opts.centerAngle);
+  const sunRight = opts.sunDirX * Math.sin(opts.centerAngle) - opts.sunDirY * Math.cos(opts.centerAngle);
+
+  // 地平面在当地天顶像素空间中的 Y 坐标（+Y 朝下，飞船在 0）
+  const groundScreenY = opts.altitudeAboveSurfaceM * opts.pxPerMeter;
+  const horizonBaseY = Math.min(opts.canvasHeightPx * 0.45, groundScreenY);
+
+  ctx.save();
+  // 对齐到当地水平切线屏幕像素空间：+X 为当地向右地平线，-Y 为当地正上方天顶，1 单位 = 1 逻辑像素
+  ctx.rotate(Math.PI / 2 - opts.centerAngle);
+  ctx.scale(1 / opts.pxPerMeter, 1 / opts.pxPerMeter);
+
+  const spanW = opts.canvasWidthPx * 1.35;
+  const halfW = spanW * 0.5;
+
+  // 地平线天幕安全裁剪：防止左右深山谷落差或 ?color=1 半透明海面下露出任何远景云底
+  ctx.beginPath();
+  ctx.rect(
+    -halfW - 480,
+    -opts.canvasHeightPx * 1.6,
+    spanW + 960,
+    opts.canvasHeightPx * 1.6 + horizonBaseY + 2
+  );
+  ctx.clip();
+
+  const circumferenceM = TWO_PI * opts.body.radiusM;
+
+  const layers: {
+    genus: CloudGenus;
+    parallaxPxPerM: number;
+    windPxPerSec: number;
+    spacingPx: number;
+    skyLiftMinPx: number;
+    skyLiftMaxPx: number;
+    wMinPx: number;
+    wMaxPx: number;
+    aspect: number;
+    alphaScale: number;
+    seedSalt: number;
+  }[] = isMars
+    ? [
+        {
+          genus: 'cirrus',
+          parallaxPxPerM: 0.08,
+          windPxPerSec: 1.4,
+          spacingPx: 290,
+          skyLiftMinPx: 175,
+          skyLiftMaxPx: 340,
+          wMinPx: 220,
+          wMaxPx: 380,
+          aspect: 0.24,
+          alphaScale: 0.38,
+          seedSalt: 901,
+        },
+        {
+          genus: 'stratocumulus',
+          parallaxPxPerM: 0.22,
+          windPxPerSec: 2.6,
+          spacingPx: 320,
+          skyLiftMinPx: 76,
+          skyLiftMaxPx: 165,
+          wMinPx: 240,
+          wMaxPx: 410,
+          aspect: 0.3,
+          alphaScale: 0.32,
+          seedSalt: 947,
+        },
+      ]
+    : [
+        {
+          genus: 'cirrus',
+          parallaxPxPerM: 0.075,
+          windPxPerSec: 1.1,
+          spacingPx: 310,
+          skyLiftMinPx: 225,
+          skyLiftMaxPx: 390,
+          wMinPx: 240,
+          wMaxPx: 430,
+          aspect: 0.26,
+          alphaScale: 0.54,
+          seedSalt: 101,
+        },
+        {
+          genus: 'stratocumulus',
+          parallaxPxPerM: 0.17,
+          windPxPerSec: 1.8,
+          spacingPx: 270,
+          skyLiftMinPx: 130,
+          skyLiftMaxPx: 245,
+          wMinPx: 240,
+          wMaxPx: 420,
+          aspect: 0.33,
+          alphaScale: 0.62,
+          seedSalt: 307,
+        },
+        {
+          genus: 'cumulus',
+          parallaxPxPerM: 0.34,
+          windPxPerSec: 2.5,
+          spacingPx: 245,
+          skyLiftMinPx: 82,
+          skyLiftMaxPx: 180,
+          wMinPx: 195,
+          wMaxPx: 350,
+          aspect: 0.54,
+          alphaScale: 0.78,
+          seedSalt: 613,
+        },
+      ];
+
+  const activeLayers = opts.quality === 'low' ? layers.slice(-1) : layers;
+
+  for (const layer of activeLayers) {
+    // 将整圈 2π 周长对齐到 spacingPx 的整数格 totalRingCells，实现 0° 与 ±180° 环球 360° 绝对连续闭合！
+    const totalRingCells = Math.max(
+      16,
+      Math.round((circumferenceM * layer.parallaxPxPerM) / layer.spacingPx)
+    );
+    const exactRingPx = totalRingCells * layer.spacingPx;
+    const scrollPx =
+      (opts.centerAngle / TWO_PI) * exactRingPx - opts.timeSec * layer.windPxPerSec;
+
+    const iStart = Math.floor((scrollPx - halfW - layer.wMaxPx) / layer.spacingPx);
+    const iEnd = Math.ceil((scrollPx + halfW + layer.wMaxPx) / layer.spacingPx);
+
+    for (let idx = iStart; idx <= iEnd; idx++) {
+      const ringIdx = ((idx % totalRingCells) + totalRingCells) % totalRingCells;
+      const h0 = hash01(ringIdx * 1.37 + layer.seedSalt);
+      if (h0 > baseDensity + 0.18) continue;
+
+      const h1 = hash01(ringIdx * 2.93 + layer.seedSalt + 17);
+      const h2 = hash01(ringIdx * 4.71 + layer.seedSalt + 53);
+      const jitterX = (h1 - 0.5) * layer.spacingPx * 0.68;
+      const screenX = idx * layer.spacingPx + jitterX - scrollPx;
+      if (screenX < -halfW - layer.wMaxPx || screenX > halfW + layer.wMaxPx) continue;
+
+      const liftPx = layer.skyLiftMinPx + h2 * (layer.skyLiftMaxPx - layer.skyLiftMinPx);
+      const screenY = horizonBaseY - liftPx;
+      if (screenY < -opts.canvasHeightPx * 0.78 || screenY > opts.canvasHeightPx * 0.72) continue;
+
+      const wPx = layer.wMinPx + h1 * (layer.wMaxPx - layer.wMinPx);
+      const hPx = wPx * layer.aspect * (0.88 + 0.24 * h2);
+
+      ctx.save();
+      ctx.translate(screenX, screenY);
+      drawVolumetricCloudSprite(ctx, {
+        genus: layer.genus,
+        variantSeed: Math.abs(ringIdx * 7 + layer.seedSalt),
+        width: wPx,
+        height: hPx,
+        alpha: masterFade * layer.alphaScale * (0.75 + 0.25 * h0),
+        sunUp,
+        sunRight,
+      });
+      ctx.restore();
+    }
+  }
+
+  ctx.restore();
+}
+
+interface WorldCloudBandSpec {
+  genus: CloudGenus;
+  stepRad: number;
+  driftRadPerSec: number;
+  altMinM: number;
+  altSpanM: number;
+  wMinM: number;
+  wSpanM: number;
+  aspect: number;
+  alphaBase: number;
+  densityMult: number;
+  salt: number;
+  /** 是否在近距离穿云时同时参与飞船前景薄雾层 */
+  hasForegroundVeil: boolean;
+}
+
+function getWorldCloudBands(weather: string): WorldCloudBandSpec[] {
+  if (weather === 'venusSulfuric') {
+    return [
+      {
+        genus: 'stratocumulus',
+        stepRad: 0.0014,
+        driftRadPerSec: 0.000018,
+        altMinM: 31_000,
+        altSpanM: 12_000,
+        wMinM: 2400,
+        wSpanM: 3200,
+        aspect: 0.34,
+        alphaBase: 0.88,
+        densityMult: 1.0,
+        salt: 211,
+        hasForegroundVeil: true,
+      },
+      {
+        genus: 'cumulus',
+        stepRad: 0.0016,
+        driftRadPerSec: 0.000024,
+        altMinM: 42_000,
+        altSpanM: 13_000,
+        wMinM: 2000,
+        wSpanM: 2800,
+        aspect: 0.48,
+        alphaBase: 0.84,
+        densityMult: 0.95,
+        salt: 229,
+        hasForegroundVeil: true,
+      },
+      {
+        genus: 'cirrus',
+        stepRad: 0.002,
+        driftRadPerSec: 0.000038,
+        altMinM: 54_000,
+        altSpanM: 8_000,
+        wMinM: 3200,
+        wSpanM: 3800,
+        aspect: 0.24,
+        alphaBase: 0.65,
+        densityMult: 0.9,
+        salt: 241,
+        hasForegroundVeil: false,
+      },
+    ];
+  }
+  if (weather === 'titanHazeRain') {
+    return [
+      {
+        genus: 'stratocumulus',
+        stepRad: 0.0018,
+        driftRadPerSec: 0.000012,
+        altMinM: 14_000,
+        altSpanM: 10_000,
+        wMinM: 1600,
+        wSpanM: 2400,
+        aspect: 0.35,
+        alphaBase: 0.82,
+        densityMult: 1.0,
+        salt: 311,
+        hasForegroundVeil: true,
+      },
+      {
+        genus: 'altocumulus',
+        stepRad: 0.0022,
+        driftRadPerSec: 0.00002,
+        altMinM: 25_000,
+        altSpanM: 11_000,
+        wMinM: 1800,
+        wSpanM: 2600,
+        aspect: 0.3,
+        alphaBase: 0.68,
+        densityMult: 0.85,
+        salt: 337,
+        hasForegroundVeil: false,
+      },
+    ];
+  }
+  if (weather === 'marsDust') {
+    return [
+      {
+        genus: 'stratocumulus',
+        stepRad: 0.0024,
+        driftRadPerSec: 0.000022,
+        altMinM: 3_200,
+        altSpanM: 4_800,
+        wMinM: 900,
+        wSpanM: 1400,
+        aspect: 0.32,
+        alphaBase: 0.38,
+        densityMult: 1.0,
+        salt: 409,
+        hasForegroundVeil: true,
+      },
+      {
+        genus: 'cirrus',
+        stepRad: 0.0028,
+        driftRadPerSec: 0.000032,
+        altMinM: 11_500,
+        altSpanM: 5_500,
+        wMinM: 1600,
+        wSpanM: 2200,
+        aspect: 0.22,
+        alphaBase: 0.42,
+        densityMult: 1.15,
+        salt: 433,
+        hasForegroundVeil: false,
+      },
+    ];
+  }
+
+  // 地球四层真实气象云系：低空积云群落 + 层积云海 + 中空瓦块高积云 + 高空急流拉丝钩卷云
+  return [
+    {
+      genus: 'cumulus',
+      stepRad: 0.00042,
+      driftRadPerSec: 0.0000045,
+      altMinM: 1_150,
+      altSpanM: 1_450,
+      wMinM: 560,
+      wSpanM: 920,
+      aspect: 0.52,
+      alphaBase: 0.9,
+      densityMult: 1.12,
+      salt: 503,
+      hasForegroundVeil: true,
+    },
+    {
+      genus: 'stratocumulus',
+      stepRad: 0.00062,
+      driftRadPerSec: 0.0000058,
+      altMinM: 2_150,
+      altSpanM: 1_550,
+      wMinM: 1_150,
+      wSpanM: 1_650,
+      aspect: 0.32,
+      alphaBase: 0.82,
+      densityMult: 0.95,
+      salt: 547,
+      hasForegroundVeil: true,
+    },
+    {
+      genus: 'altocumulus',
+      stepRad: 0.00085,
+      driftRadPerSec: 0.0000085,
+      altMinM: 4_650,
+      altSpanM: 2_100,
+      wMinM: 1_050,
+      wSpanM: 1_550,
+      aspect: 0.34,
+      alphaBase: 0.74,
+      densityMult: 0.82,
+      salt: 587,
+      hasForegroundVeil: true,
+    },
+    {
+      genus: 'cirrus',
+      stepRad: 0.00115,
+      driftRadPerSec: 0.000014,
+      altMinM: 8_600,
+      altSpanM: 4_800,
+      wMinM: 1_650,
+      wSpanM: 2_400,
+      aspect: 0.25,
+      alphaBase: 0.66,
+      densityMult: 0.88,
+      salt: 631,
+      hasForegroundVeil: false,
+    },
+  ];
+}
+
 function renderAtmosphereClouds(
   ctx: CanvasRenderingContext2D,
   opts: {
@@ -1113,6 +1618,7 @@ function renderAtmosphereClouds(
     api: TerrainQueryApi;
     cx: number;
     cy: number;
+    altitudeApproxM: number;
     minAngle: number;
     maxAngle: number;
     sunDirX: number;
@@ -1121,79 +1627,209 @@ function renderAtmosphereClouds(
     pxPerMeter: number;
   },
 ): void {
-  const weather = opts.body.atmosphere?.hasWeatherDustOrHaze;
-  if (!weather || weather === 'plutoBlueHaze') return;
+  if (!isTerrestrialCloudBody(opts.body) || !opts.body.atmosphere) return;
+  const weather = opts.body.atmosphere.hasWeatherDustOrHaze!;
+
+  // 高空接近大气顶边界 (0.65 H -> 1.2 H) 平滑渐隐，彻底消除 84 km 处一帧硬切断消失！
+  const atmoH = opts.body.atmosphere.heightM;
+  const highAltFade = 1 - smoothFade(atmoH * 0.65, atmoH * 1.2, opts.altitudeApproxM);
+  if (highAltFade <= 0.01) return;
+
+  const isVenus = weather === 'venusSulfuric';
+  const isMars = weather === 'marsDust';
+  const isTitan = weather === 'titanHazeRain';
+  const bands = getWorldCloudBands(weather);
+
+  // 由高空向低空绘制（高空卷云在远层，低空浓积云在近层）
+  for (let bi = bands.length - 1; bi >= 0; bi--) {
+    const band = bands[bi];
+    // 整圈槽位数对齐为 64 的整数倍，使 2 的幂次 stride 精确整除整圈并严格锁定世界晶格，高空广角 0 闪烁！
+    const totalSlots = Math.max(64, Math.round(TWO_PI / band.stepRad / 64) * 64);
+    const exactStepRad = TWO_PI / totalSlots;
+
+    const drift = opts.timeSec * band.driftRadPerSec;
+    const marginRad = ((band.wMinM + band.wSpanM) * 0.85) / opts.body.radiusM;
+    const rawStart = Math.floor((opts.minAngle - marginRad - drift) / exactStepRad);
+    const rawEnd = Math.ceil((opts.maxAngle + marginRad - drift) / exactStepRad);
+    const spanCount = Math.max(1, rawEnd - rawStart);
+
+    // 2 的幂次固定晶格抽样步长（1, 2, 4, 8, 16, 32, 64）+ 起点严格对齐 stride 整数倍！
+    const pow = spanCount > 180 ? Math.min(6, Math.ceil(Math.log2(spanCount / 180))) : 0;
+    const stride = 1 << pow;
+    const widthMult = stride > 1 ? Math.min(2.4, Math.sqrt(stride)) : 1;
+    if ((band.wMinM + band.wSpanM) * widthMult * opts.pxPerMeter < 2.2) continue;
+
+    const alignedStart = Math.floor(rawStart / stride) * stride;
+
+    for (let idx = alignedStart; idx <= rawEnd; idx += stride) {
+      const slotIdx = ((idx % totalSlots) + totalSlots) % totalSlots;
+      const h0 = hash01(slotIdx * 1.19 + band.salt);
+      const jitterRad = (hash01(slotIdx * 3.73 + band.salt + 19) - 0.5) * exactStepRad * 0.72;
+      const th = idx * exactStepRad + drift + jitterRad;
+      const biome = opts.api.sampleBiome(opts.body, th);
+      const baseDensity = isVenus
+        ? 0.95
+        : isTitan
+          ? 0.78
+          : isMars
+            ? 0.28
+            : Math.max(0.32, biome.cloudDensity ?? 0.52);
+
+      if (h0 > baseDensity * band.densityMult) continue;
+
+      const h1 = hash01(slotIdx * 2.41 + band.salt + 41);
+      const h2 = hash01(slotIdx * 5.17 + band.salt + 83);
+      const altCloud = band.altMinM + h1 * band.altSpanM;
+      const cw = (band.wMinM + h2 * band.wSpanM) * widthMult;
+      if (cw * opts.pxPerMeter < 2.2) continue;
+      const ch = cw * band.aspect * (0.86 + 0.28 * h0);
+
+      const rCloud = opts.body.radiusM + altCloud;
+      const px = opts.cx + rCloud * Math.cos(th);
+      const py = opts.cy - rCloud * Math.sin(th);
+
+      const sunUp = opts.sunDirX * Math.cos(th) + opts.sunDirY * Math.sin(th);
+      const sunRight = opts.sunDirX * Math.sin(th) - opts.sunDirY * Math.cos(th);
+
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(Math.PI / 2 - th);
+      drawVolumetricCloudSprite(ctx, {
+        genus: band.genus,
+        variantSeed: Math.abs(slotIdx * 11 + band.salt),
+        width: cw,
+        height: ch,
+        alpha: highAltFade * band.alphaBase * (0.82 + 0.18 * h1),
+        sunUp,
+        sunRight,
+      });
+
+      // 浓积云伴生次级云肩群落（在 stride 即将升档时平滑淡出，防止变级突变）
+      if (band.genus === 'cumulus' && stride === 1 && h2 > 0.36) {
+        const subFade = 1 - smoothFade(135, 180, spanCount);
+        if (subFade > 0.02) {
+          const side = h1 > 0.5 ? 1 : -1;
+          ctx.translate(side * cw * 0.44, ch * 0.16);
+          drawVolumetricCloudSprite(ctx, {
+            genus: 'cumulus',
+            variantSeed: Math.abs(slotIdx * 17 + band.salt + 3),
+            width: cw * 0.62,
+            height: ch * 0.66,
+            alpha: highAltFade * subFade * band.alphaBase * 0.78,
+            sunUp,
+            sunRight,
+          });
+        }
+      }
+      ctx.restore();
+    }
+  }
+}
+
+/**
+ * 飞船穿云前景薄雾层（绘制在飞船图层之上）：
+ * 当火箭或飞机真正钻入世界空间云层高度带、与云团交叠时，半透明碎云雾缕从机翼与箭体前方掠过，
+ * 进出高度带与广角缩放时均连续平滑渐隐，零硬开关跳变。
+ */
+export function renderForegroundCloudsOverVessel(
+  ctx: CanvasRenderingContext2D,
+  opts: {
+    body: CelestialBody;
+    api: TerrainQueryApi;
+    originX: number;
+    originY: number;
+    pxPerMeter: number;
+    canvasWidthPx: number;
+    canvasHeightPx: number;
+    sunDirX: number;
+    sunDirY: number;
+    timeSec: number;
+  }
+): void {
+  if (!isTerrestrialCloudBody(opts.body)) return;
+  const weather = opts.body.atmosphere!.hasWeatherDustOrHaze!;
+  if (opts.body.radiusM * opts.pxPerMeter < 2400) return;
+
+  const rVessel = Math.max(1, Math.hypot(opts.originX, opts.originY));
+  const altVessel = rVessel - opts.body.radiusM;
+  const bands = getWorldCloudBands(weather);
+
+  const centerAngle = Math.atan2(opts.originY, opts.originX);
+  const halfSpanWorldM = (Math.hypot(opts.canvasWidthPx, opts.canvasHeightPx) / opts.pxPerMeter) * 0.65;
+  const cx = -opts.originX;
+  const cy = opts.originY;
 
   const isVenus = weather === 'venusSulfuric';
   const isMars = weather === 'marsDust';
   const isTitan = weather === 'titanHazeRain';
 
-  const stepRad = 0.0025;
-  const drift = opts.timeSec * 0.000015;
-  const startIdx = Math.floor((opts.minAngle - drift) / stepRad);
-  const endIdx = Math.ceil((opts.maxAngle - drift) / stepRad);
-
-  for (let idx = startIdx; idx <= endIdx; idx++) {
-    const hSeed = Math.abs(Math.sin(idx * 12.9898 + 78.233) * 43758.5453) % 1;
-    const th = idx * stepRad + drift;
-    const biome = opts.api.sampleBiome(opts.body, th);
-    const density = isVenus ? 0.95 : isTitan ? 0.75 : isMars ? 0.25 : (biome.cloudDensity ?? 0.45);
-    if (hSeed > density) continue;
-
-    const altCloud = isVenus
-      ? 35_000 + hSeed * 15_000
-      : isTitan
-        ? 18_000 + hSeed * 12_000
-        : isMars
-          ? 6_000 + hSeed * 5_000
-          : hSeed < density * 0.3
-            ? 9_500
-            : 1_600 + hSeed * 1_400;
-
-    const rCloud = opts.body.radiusM + altCloud;
-    const px = opts.cx + rCloud * Math.cos(th);
-    const py = opts.cy - rCloud * Math.sin(th);
-
-    const sunDot = Math.cos(th) * opts.sunDirX + Math.sin(th) * opts.sunDirY;
-    let topCol = '#FFFFFF';
-    let botCol = '#B9C6D8';
-    if (isVenus) {
-      topCol = '#E8D6A8';
-      botCol = '#C2A066';
-    } else if (isTitan) {
-      topCol = '#D99B4E';
-      botCol = '#9E6624';
-    } else if (isMars) {
-      topCol = '#D9A27A';
-      botCol = '#A86E48';
-    } else if (sunDot > -0.1 && sunDot < 0.22) {
-      topCol = '#FFB27A';
-      botCol = '#A65446';
-    } else if (sunDot <= -0.1) {
-      topCol = '#2A3854';
-      botCol = '#162036';
+  for (const band of bands) {
+    if (!band.hasForegroundVeil) continue;
+    const bandTop = band.altMinM + band.altSpanM;
+    if (altVessel < band.altMinM - 950 || altVessel > bandTop + 950) {
+      continue;
     }
+    const vertFade =
+      smoothFade(band.altMinM - 950, band.altMinM - 80, altVessel) *
+      (1 - smoothFade(bandTop + 80, bandTop + 950, altVessel));
+    if (vertFade <= 0.01) continue;
 
-    const cw = 380 + ((idx * 97) % 420);
-    const ch = altCloud > 8000 ? 45 : 140 + ((idx * 53) % 110);
-    if (cw * opts.pxPerMeter < 2) continue;
+    const totalSlots = Math.max(64, Math.round(TWO_PI / band.stepRad / 64) * 64);
+    const exactStepRad = TWO_PI / totalSlots;
+    const drift = opts.timeSec * band.driftRadPerSec;
+    const halfAngle = Math.min(0.06, (halfSpanWorldM + band.wMinM + band.wSpanM) / opts.body.radiusM);
+    const startIdx = Math.floor((centerAngle - halfAngle - drift) / exactStepRad);
+    const endIdx = Math.ceil((centerAngle + halfAngle - drift) / exactStepRad);
+    const spanSlots = endIdx - startIdx;
+    if (spanSlots > 96) continue;
+    const spanFade = 1 - smoothFade(58, 96, spanSlots);
+    const veilAlpha = 0.34 * vertFade * spanFade;
+    if (veilAlpha <= 0.008) continue;
 
-    ctx.save();
-    ctx.translate(px, py);
-    ctx.rotate(Math.PI / 2 - th);
-    ctx.globalAlpha = altCloud > 8000 ? 0.35 : isMars ? 0.28 : 0.78;
+    for (let idx = startIdx; idx <= endIdx; idx++) {
+      const slotIdx = ((idx % totalSlots) + totalSlots) % totalSlots;
+      if ((slotIdx & 1) === 0) continue;
+      const h0 = hash01(slotIdx * 1.19 + band.salt);
+      const jitterRad = (hash01(slotIdx * 3.73 + band.salt + 19) - 0.5) * exactStepRad * 0.72;
+      const th = idx * exactStepRad + drift + jitterRad;
+      const biome = opts.api.sampleBiome(opts.body, th);
+      const baseDensity = isVenus
+        ? 0.95
+        : isTitan
+          ? 0.78
+          : isMars
+            ? 0.28
+            : Math.max(0.32, biome.cloudDensity ?? 0.52);
+      if (h0 > baseDensity * band.densityMult) continue;
 
-    ctx.fillStyle = botCol;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, cw * 0.5, ch * 0.32, 0, 0, TWO_PI);
-    ctx.fill();
+      const h1 = hash01(slotIdx * 2.41 + band.salt + 41);
+      const h2 = hash01(slotIdx * 5.17 + band.salt + 83);
+      const altCloud = band.altMinM + h1 * band.altSpanM;
+      const cw = band.wMinM + h2 * band.wSpanM;
+      const ch = cw * band.aspect * (0.86 + 0.28 * h0);
 
-    ctx.fillStyle = topCol;
-    ctx.beginPath();
-    ctx.ellipse(-cw * 0.16, -ch * 0.18, cw * 0.32, ch * 0.38, 0, 0, TWO_PI);
-    ctx.ellipse(cw * 0.14, -ch * 0.14, cw * 0.28, ch * 0.32, 0, 0, TWO_PI);
-    ctx.fill();
-    ctx.restore();
+      const rCloud = opts.body.radiusM + altCloud;
+      const px = cx + rCloud * Math.cos(th);
+      const py = cy - rCloud * Math.sin(th);
+      if (Math.hypot(px, py) > halfSpanWorldM + cw) continue;
+
+      const sunUp = opts.sunDirX * Math.cos(th) + opts.sunDirY * Math.sin(th);
+      const sunRight = opts.sunDirX * Math.sin(th) - opts.sunDirY * Math.cos(th);
+
+      ctx.save();
+      ctx.translate(px + cw * 0.06, py - ch * 0.04);
+      ctx.rotate(Math.PI / 2 - th);
+      drawVolumetricCloudSprite(ctx, {
+        genus: band.genus,
+        variantSeed: Math.abs(slotIdx * 13 + band.salt + 5),
+        width: cw * 0.88,
+        height: ch * 0.84,
+        alpha: veilAlpha,
+        sunUp,
+        sunRight,
+      });
+      ctx.restore();
+    }
   }
 }
 
@@ -1872,22 +2508,39 @@ function renderLandmarksAndEasterEggsDecor(
       }
 
       case 'everestYellowBandAndBannerCloud': {
-        // 珠峰 8848m 峰顶 (t = 0.38 -> 34.808°) 飘动的乳白旗云（黄带 #D8B863 已嵌入山体剖面与覆盖层）
+        // 珠峰 8848m 峰顶 (t = 0.38 -> 34.808°) 狂风中横向飘扬的体积旗云（峰顶翻滚云头 + 2500m 拉丝羽毛云尾，零硬框线！）
         const summitDeg = degAtLandmarkT(lm, 0.38);
-        placeOnSurface(summitDeg, 0, () => {
-          const wave1 = Math.sin(opts.timeSec * 0.9) * 28;
-          const wave2 = Math.cos(opts.timeSec * 0.65) * 42;
-          const cg = ctx.createLinearGradient(0, -35, 2500, -110);
-          cg.addColorStop(0, 'rgba(255, 255, 255, 0.84)');
-          cg.addColorStop(0.45, 'rgba(244, 248, 253, 0.52)');
-          cg.addColorStop(1, 'rgba(240, 246, 255, 0)');
-          ctx.fillStyle = cg;
-          ctx.beginPath();
-          ctx.moveTo(10, -18);
-          ctx.bezierCurveTo(650, -195 + wave1, 1550, -140 + wave2, 2550, -75 + wave1);
-          ctx.bezierCurveTo(1650, 25 + wave2, 720, 45 + wave1 * 0.5, 5, 16);
-          ctx.closePath();
-          ctx.fill();
+        placeOnSurface(summitDeg, 0, (sunUp, sunRight) => {
+          const wave1 = Math.sin(opts.timeSec * 0.85) * 22;
+          const wave2 = Math.cos(opts.timeSec * 0.6) * 34;
+
+          ctx.save();
+          ctx.translate(1320, -78 + wave2 * 0.5);
+          ctx.rotate(-0.045);
+          drawVolumetricCloudSprite(ctx, {
+            genus: 'cirrus',
+            variantSeed: 0,
+            width: 2450,
+            height: 310,
+            alpha: 0.78,
+            sunUp,
+            sunRight,
+          });
+          ctx.restore();
+
+          ctx.save();
+          ctx.translate(390, -56 + wave1 * 0.45);
+          ctx.rotate(-0.06);
+          drawVolumetricCloudSprite(ctx, {
+            genus: 'stratocumulus',
+            variantSeed: 2,
+            width: 860,
+            height: 220,
+            alpha: 0.84,
+            sunUp,
+            sunRight,
+          });
+          ctx.restore();
         }, 1.8);
         break;
       }
